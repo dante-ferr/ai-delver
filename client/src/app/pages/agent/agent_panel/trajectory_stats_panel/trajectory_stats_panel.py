@@ -66,7 +66,9 @@ class TrajectoryStatsPanel(ctk.CTkFrame):
             self._start_stats_job
         )
 
-        self._start_stats_job()
+        # Deferred so the worker thread never runs while the main thread is
+        # still building the UI and has not entered the Tk event loop yet.
+        self.after(0, self._start_stats_job)
 
     def _start_stats_job(self):
         """
@@ -80,7 +82,7 @@ class TrajectoryStatsPanel(ctk.CTkFrame):
         wait_thread.start()
 
     def _run_stats_subprocess(self):
-        """Executes the CLI stats command and updates the UI with the output."""
+        """Executes the CLI stats command and hands the result to the main thread."""
         agent_name = agent_loader.storage_key
         client_dir = os.path.abspath(os.path.join(PROJECT_ROOT, ".."))
 
@@ -120,37 +122,52 @@ class TrajectoryStatsPanel(ctk.CTkFrame):
             if stats_result is None:
                 raise ValueError("No stats output found in CLI response.")
 
-            # Populate nerd stats state from the CLI response (protocol-compliant)
-            if nerd_stats_result:
-                training_state_manager.all_time_loss_history = nerd_stats_result.get("loss_history", []) or []
-                training_state_manager.all_time_return_history = nerd_stats_result.get("return_history", []) or []
-                training_state_manager.all_time_step_history = nerd_stats_result.get("step_history", []) or []
-
-                # Restore latest session from disk when not actively training.
-                # Prefer disk when it has at least as much data as memory so a
-                # just-saved session wins; keep longer in-memory data if save
-                # is still in flight (e.g. interrupt race).
-                is_training = (
-                    training_state_manager.get_value("training")
-                    or training_state_manager.get_value("sending_training_request")
-                )
-                if not is_training:
-                    latest = nerd_stats_result.get("latest_session") or {}
-                    latest_loss = list(latest.get("loss_history", []) or [])
-                    if len(latest_loss) >= len(training_state_manager.nerd_loss_history):
-                        training_state_manager.nerd_loss_history = latest_loss
-                        training_state_manager.nerd_return_history = list(
-                            latest.get("return_history", []) or []
-                        )
-                        training_state_manager.nerd_step_history = list(
-                            latest.get("step_history", []) or []
-                        )
-
-            self.after(0, self._update_ui, stats_result)
+            self._post_to_ui(
+                self._apply_stats_result, stats_result, nerd_stats_result or {}
+            )
 
         except Exception as e:
             print(f"An error occurred in the stats CLI calculation: {e}")
-            self.after(0, self._update_ui, {"error": str(e)})
+            self._post_to_ui(self._update_ui, {"error": str(e)})
+
+    def _post_to_ui(self, func, *args):
+        """
+        Schedules `func` on the main thread. This is the only Tk call the
+        worker thread is allowed to make.
+        """
+        try:
+            self.after(0, func, *args)
+        except Exception as e:
+            print(f"Could not schedule a stats UI update: {e}")
+
+    def _apply_stats_result(self, stats: dict, nerd_stats: dict):
+        """Main thread: populates nerd stats state, then repaints the panel."""
+        if nerd_stats:
+            training_state_manager.all_time_loss_history = nerd_stats.get("loss_history", []) or []
+            training_state_manager.all_time_return_history = nerd_stats.get("return_history", []) or []
+            training_state_manager.all_time_step_history = nerd_stats.get("step_history", []) or []
+
+            # Restore latest session from disk when not actively training.
+            # Prefer disk when it has at least as much data as memory so a
+            # just-saved session wins; keep longer in-memory data if save
+            # is still in flight (e.g. interrupt race).
+            is_training = (
+                training_state_manager.get_value("training")
+                or training_state_manager.get_value("sending_training_request")
+            )
+            if not is_training:
+                latest = nerd_stats.get("latest_session") or {}
+                latest_loss = list(latest.get("loss_history", []) or [])
+                if len(latest_loss) >= len(training_state_manager.nerd_loss_history):
+                    training_state_manager.nerd_loss_history = latest_loss
+                    training_state_manager.nerd_return_history = list(
+                        latest.get("return_history", []) or []
+                    )
+                    training_state_manager.nerd_step_history = list(
+                        latest.get("step_history", []) or []
+                    )
+
+        self._update_ui(stats)
 
     def _update_ui(self, stats: dict):
         """

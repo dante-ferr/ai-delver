@@ -5,11 +5,13 @@ import pyglet
 from pyglet_dragonbones.skeleton import Skeleton
 
 from .skeletal_entity import SkeletalEntity, LocomotionState
+from .delver_cloak import DelverCloak, build_platform_aabbs
 from runtime.config import ASSETS_PATH
 from runtime.utils import vector_to_angle
 
 if TYPE_CHECKING:
     from runtime.runtime import Runtime
+    from .delver_cloak import SolidAabb
 
 
 class DelverLocomotionState(str, Enum):
@@ -26,6 +28,7 @@ class Delver(SkeletalEntity):
       - Buffering pending input (`pending_run`, `pending_jump` hold across the frame)
       - Driving DragonBones skeleton animation from physics state
       - Air-tilt visual effect
+      - Visual-only cloak sway (does not affect the physics AABB)
     """
 
     AIR_TILT_ANGLE = 20.0
@@ -49,17 +52,25 @@ class Delver(SkeletalEntity):
         self._locomotion_is_moving: bool = False
         # State-sync replay writes poses here; live play keeps reading physics.
         self._replay_position: tuple[float, float] | None = None
+        self._cloak: DelverCloak | None = (
+            DelverCloak(skeleton) if skeleton is not None and render else None
+        )
+        self._platform_aabbs: list["SolidAabb"] | None = None
+        if self._cloak is not None:
+            self._cloak.set_solids(self._get_platform_aabbs())
 
     def _build_skeleton(self, render: bool) -> Optional[Skeleton]:
+        # Cloth cloak mesh uses groups -2/-1; body parts start at 0.
         groups = (
             {
-                "feather": pyglet.graphics.Group(6),
-                "head": pyglet.graphics.Group(5),
-                "front_hand": pyglet.graphics.Group(4),
-                "torso": pyglet.graphics.Group(3),
-                "back_hand": pyglet.graphics.Group(2),
-                "front_foot": pyglet.graphics.Group(1),
-                "back_foot": pyglet.graphics.Group(0),
+                "cloak": pyglet.graphics.Group(0),
+                "back_foot": pyglet.graphics.Group(1),
+                "front_foot": pyglet.graphics.Group(2),
+                "back_hand": pyglet.graphics.Group(3),
+                "torso": pyglet.graphics.Group(4),
+                "front_hand": pyglet.graphics.Group(5),
+                "head": pyglet.graphics.Group(6),
+                "feather": pyglet.graphics.Group(7),
             }
             if render
             else None
@@ -69,7 +80,7 @@ class Delver(SkeletalEntity):
         )
         for bone in skeleton.bones.values():
             bone.transform.smoothing_enabled["scale"] = False
-            
+
         return skeleton
 
     def _state(self):
@@ -133,6 +144,7 @@ class Delver(SkeletalEntity):
                         self._replay_position[1] - 3.0,
                     )
                 self.skeleton.update(dt)
+                self._update_cloak(dt)
             return
 
         self._physics_engine.set_entity_actions("delver", self.pending_run, self.pending_jump)
@@ -142,8 +154,11 @@ class Delver(SkeletalEntity):
         s = self._state()
 
         if s.is_dead:
-            # The skeleton freezes at its last pose; visual clients may replace
-            # the corpse with their own effect (e.g. detached flying parts).
+            # Skeleton freezes / client may replace the corpse; the cloak
+            # unpins and keeps simulating so it can fall onto the floor.
+            if self._cloak is not None:
+                self._cloak.detach()
+                self._update_cloak(dt)
             return
 
         # Skeleton advance happens here; pose + locomotion sync after physics.step
@@ -151,9 +166,20 @@ class Delver(SkeletalEntity):
         if self.skeleton:
             self.skeleton.position = (s.x, s.y - 3.0)
             self.skeleton.update(dt)
+            self._update_cloak(dt)
 
         self._locomotion_is_moving = self.is_moving_intentionally
         self.is_moving_intentionally = False
+
+    def _get_platform_aabbs(self) -> list["SolidAabb"]:
+        if self._platform_aabbs is None:
+            self._platform_aabbs = build_platform_aabbs(self.runtime.level)
+        return self._platform_aabbs
+
+    def _update_cloak(self, dt: float) -> None:
+        if self._cloak is None:
+            return
+        self._cloak.update(dt, self.velocity)
 
     def sync_locomotion_from_physics(self, dt: float):
         """Apply locomotion from post-step physics. Call after physics_engine.step."""
@@ -167,6 +193,9 @@ class Delver(SkeletalEntity):
         self._update_locomotion(s, self._locomotion_is_moving, dt)
 
     def draw(self, dt: float):
+        # Cloth first so every body-part sprite paints over it.
+        if self._cloak is not None:
+            self._cloak.draw()
         if self.skeleton:
             self.skeleton.draw(dt)
 

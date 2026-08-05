@@ -1,0 +1,82 @@
+# Visual-only Verlet cloth cloak for the Delver (client render path).
+# Loaded at runtime from this file (no Rust rebuild / maturin needed).
+# Rasterized to integer pixels (same resolution as Delver sprites).
+# Does not affect the physics AABB.
+
+# Cloth grid (each node is an independent mass). Keep small — cost is O(cells).
+cols = 5
+rows = 8
+# Pixel spacing between consecutive cloth columns / rows.
+# Cloak size in px ≈ (cols - 1) * col_spacing by (rows - 1) * row_spacing.
+# Width is held softly; only the collar edge is a shallow reverse U.
+col_spacing = 2.0
+row_spacing = 5.75
+# Lift of the middle pin above the side baseline (px). Shapes a shallow ∩
+# top edge only — keep small so it does not read as shoulder coverage.
+collar_arch = 2.0
+# Upright shoulder attach above the torso bone (matches cloak bind y after Y-flip).
+# Used instead of the leaned cloak-bone position so run lean doesn't shove the cape forward.
+collar_bind_offset_y = 0.0
+
+# Stretch-only vertical links + soft horizontals (more natural drape/folds).
+constraint_iterations = 4
+# Soft horizontal rest-length stiffness (0–1). Lower = looser, foldier cape.
+horizontal_stiffness = 0.22
+# Skip-one bend links keep folds from collapsing into a line (0 = off).
+# Keep modest so wind can still buckle the cloth.
+bend_iterations_scale = 0.08
+
+# Visual-only collision against solid platform tiles (same solids as Delver).
+# More iterations = cloth settles on floors more firmly. 0 disables.
+solid_collision_iterations = 3
+# Inflate solid AABBs by this many px when testing particles (keeps hem on top).
+collision_radius = 0.75
+
+# Gravity scale relative to world gravity (runtime config.json).
+gravity_scale = 1.25
+# Velocity drag (1/s). Higher = heavier cloth, less bounce.
+velocity_drag = 12.0
+# After death: unpinned cloth falls under these (still collides with platforms).
+detached_gravity_scale = 0.7
+detached_velocity_drag = 5.5
+# Soft rest-length stiffness (0–1) while free — keeps cape shape without fighting floors.
+detached_stiffness = 0.38
+# Minimum column segment length as a fraction of row_spacing (prevents pancake / flip).
+detached_min_column_scale = 0.4
+# How strongly torso acceleration flings free particles.
+# Keep low: walk accel oscillates and high inertia causes front/back bounce.
+inertia = 0.3
+# Steady stream opposite walk direction (1/s of horizontal speed → px/s²).
+# Kept moderate so gravity can still hang folds instead of a straight flag.
+stream_drag = 4.8
+# Multiplier on stream at the cape center (0–1). Lower = center billows more.
+stream_center_scale = 0.35
+# Lateral wind fold accel (px/s² per px/s of run speed). Creates traveling creases.
+wind_fold_accel = 5.2
+wind_fold_hz = 1.7
+# Phase offset per cloth column / row (radians) — stagger folds across the cape.
+wind_fold_phase = 1.35
+wind_fold_row_phase = 0.7
+# How much edge columns reduce lateral fold force (0–1). Center folds more.
+wind_edge_dampen = 0.25
+# Residual flutter (px/s²); a little motion keeps the drape alive while idle/walking.
+flutter_accel = 16.0
+flutter_hz = 1.4
+# Max particle step per frame (px); limits explosion on spikes.
+max_step = 5.5
+# Re-seed the cloth if the pin anchor jumps farther than this (px).
+reset_jump = 28.0
+
+# Silhouette thickness: morphological dilate passes after fill (0 = off).
+bulk_inflate = 3
+
+# Physics-driven fold shades (same color as AA). Scores come from live mesh
+# compression + curvature; paint when score >= shade_threshold.
+shade_compress_gain = 1.35
+shade_curvature_gain = 1.1
+shade_threshold = 0.28
+
+# Colors (RGBA).
+fill_color = [165, 20, 10, 255]
+aa_color = [85, 20, 20, 255]
+outline_color = [0, 0, 0, 255]

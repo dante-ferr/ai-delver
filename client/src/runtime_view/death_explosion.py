@@ -72,7 +72,14 @@ class DeathExplosionEffect:
     def _trigger(self, state):
         self._batch = pyglet.graphics.Batch()
         self._apply_part_displays()
-        parts = self._runtime.delver.skeleton.detach_all_slots(batch=self._batch)
+        # Cloth cloak is simulated separately and falls on its own — don't fling
+        # the hidden atlas slot as debris.
+        skeleton = self._runtime.delver.skeleton
+        parts = [
+            skeleton.detach_slot(name, batch=self._batch)
+            for name in list(skeleton.slots or [])
+            if name != "cloak"
+        ]
         if not parts:
             return
         self._spawn_death_animation(parts)

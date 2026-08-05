@@ -1,10 +1,6 @@
 import pyglet
-from runtime_view.game import Game
 from typing import Optional
 import logging
-from loaders import level_loader
-from runtime_view.replay import StateSyncReplay
-from loaders import agent_loader
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -164,12 +160,18 @@ class AppManager:
             self._editor.focus_force()
 
     def start_game(self):
+        from loaders import level_loader
+        from runtime_view.game import Game
+
         self._start_runtime("game", Game, level_loader.level)
 
     def stop_game(self):
         self._stop_runtime("game")
 
     def start_replay(self, trajectory=None):
+        from loaders import agent_loader
+        from runtime_view.replay import StateSyncReplay
+
         if trajectory is None:
             trajectory = agent_loader.agent.trajectory_loader.trajectory
         if trajectory is None:

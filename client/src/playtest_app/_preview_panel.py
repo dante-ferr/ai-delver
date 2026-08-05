@@ -22,7 +22,7 @@ class PreviewPanel(ctk.CTkFrame):
     ):
         super().__init__(master, fg_color="transparent", **kwargs)
         from app.fonts import app_font
-        from src.app.components import Minimap
+        from src.app.components.minimap import Minimap
         from src.config import config
 
         self._on_play = on_play

@@ -851,6 +851,60 @@ mod tests {
         );
     }
 
+    /// A Delver resting on the last pixels of a ledge stays grounded and can jump.
+    ///
+    /// The inset ray pair overshoots the edge there, so only the flat-bottom edge
+    /// pair can see the tile the body is still standing on.
+    #[test]
+    fn standing_on_a_ledge_lip_stays_grounded() {
+        let tile = 16.0_f32;
+        let width = 20_usize;
+        let height = 12_usize;
+        let floor_row = height - 1;
+        let config = DelverConfig::default();
+        let half_w = config.physics_width / 2.0;
+        let half_h = config.physics_height / 2.0;
+        let floor_top = (height - floor_row) as f32 * tile;
+        // Left half solid, pit to the right of `edge_x`.
+        let solids: Vec<(usize, usize)> = (0..10).map(|x| (x, floor_row)).collect();
+        let edge_x = 10.0 * tile;
+
+        // 2px of the body still overlaps the tile; both inset rays are past the edge.
+        let mut engine = RustPhysicsEngine::from_geometry_ref(
+            width,
+            height,
+            &solids,
+            &[],
+            &[],
+            edge_x + half_w - 2.0,
+            floor_top + half_h + 1.0,
+            tile,
+        );
+        engine.set_delver_action(0.0, false).unwrap();
+        let mut delver = engine.delver().unwrap().clone();
+        for _ in 0..120 {
+            delver = engine.step_native(1.0 / 60.0).unwrap();
+        }
+
+        assert!(
+            (delver.y - half_h - floor_top).abs() < 1.0,
+            "expected to rest on the ledge; feet={}, floor_top={floor_top}",
+            delver.y - half_h
+        );
+        assert!(
+            delver.is_on_ground,
+            "a Delver resting on a ledge lip must read as grounded"
+        );
+
+        engine.set_delver_action(0.0, true).unwrap();
+        let jumped = engine.step_native(1.0 / 60.0).unwrap();
+        assert!(
+            jumped.vy > 0.0,
+            "must be able to jump off a ledge lip; vy={}",
+            jumped.vy
+        );
+    }
+
     /// Same-height coyote gap envelope: gap of 8 empty tiles is reachable; 9 is not.
     ///
     /// Matches ``platforming_limits`` authoring budget (COM coyote travel + ray-inset

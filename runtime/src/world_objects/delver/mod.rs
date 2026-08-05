@@ -51,6 +51,7 @@ impl BaseDelver {
     pub fn new(id: String, x: f32, y: f32, config: DelverConfig) -> Self {
         let ground_detector = GroundDetector::new(
             config.ray_offset_inward,
+            config.edge_ray_offset_inward,
             config.ray_y_offset,
             config.max_toi,
         );

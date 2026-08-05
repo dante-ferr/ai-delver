@@ -50,5 +50,9 @@ collider_restitution = 0.0
 
 # Ground detector raycast parameters
 ray_offset_inward = 3.0
+# Second ray pair, at the ends of the collider's flat bottom (match border_radius).
+# Without it a Delver parked on the last pixels of a ledge reads as airborne — it
+# cannot jump and animates as falling — because the inset pair overshoots the edge.
+edge_ray_offset_inward = 0.2
 ray_y_offset = 5.0
 max_toi = 5.2

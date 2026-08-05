@@ -33,6 +33,7 @@ define_config! {
         pub collider_restitution: f32,
 
         pub ray_offset_inward: f32,
+        pub edge_ray_offset_inward: f32,
         pub ray_y_offset: f32,
         pub max_toi: f32,
     }

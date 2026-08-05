@@ -104,7 +104,10 @@ def compute_platforming_limits(
     Max gap uses a **coyote edge jump**: run off a ledge for up to ``jump_tolerance_max``
     while falling, then jump, hold run, land at the takeoff height. Ground rays are inset
     by ``ray_offset_inward``, so effective overhang is ``player_width - 2·ray_offset_inward``
-    (not the full collider width).
+    (not the full collider width). The detector's second ray pair at the collider's flat
+    bottom edges keeps a resting Delver grounded a little further out; the budget stays on
+    the inset pair because ``measures_same_height_coyote_gap_reach`` still caps the
+    same-height reach at 8 tiles with both pairs active.
     """
     params = _physics_params(delver_toml, world_toml, tile_width_px, tile_height_px)
     tile_w = params["tile_w"]

@@ -1,0 +1,17 @@
+# Animation-facing locomotion smoothing for skeletal entities.
+# Visual only: physics and the RL observations keep reading the raw grounded
+# flag / velocities from the Rust engine.
+
+# Vertical speed (px/s) treated as hovering instead of rising or falling.
+# The ground raycasts are inset from the body edges, so an entity standing on a
+# ledge lip reads as airborne while its vy is float noise around zero. Without
+# this band the fall and go_up animations swap on every frame.
+hover_vy_dead_band = 24.0
+
+# How long (seconds) the engine's grounded flag must hold a new value before the
+# animation state machine follows it. Filters single-frame contact blips, such
+# as the deep-penetration frame at the end of a fast fall.
+ground_state_debounce = 0.03
+
+# Falling speed (px/s) required on touchdown to play the land animation.
+land_animation_min_falling_speed = -300.0

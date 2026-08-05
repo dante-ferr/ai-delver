@@ -5,6 +5,10 @@ description = "Runtime engine for AI Delver"
 authors = ["Dante Ferreira"]
 readme = "README.md"
 packages = [{ include = "runtime" }]
+# Ensure non-.py assets next to Python modules ship with the package.
+include = [
+    { path = "runtime/**/*.toml", format = ["sdist", "wheel"] },
+]
 
 [tool.poetry.dependencies]
 python = ">=3.10.0"

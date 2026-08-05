@@ -30,6 +30,11 @@ class Delver(SkeletalEntity):
 
     AIR_TILT_ANGLE = 20.0
     MAX_SPEED = (500.0, 1000.0)
+    AIRBORNE_STATES: tuple = (
+        LocomotionState.GO_UP,
+        LocomotionState.FALL,
+        DelverLocomotionState.JUMP,
+    )
 
     def __init__(self, runtime: "Runtime", render: bool = True):
         self._physics_engine = runtime.physics_engine
@@ -150,7 +155,7 @@ class Delver(SkeletalEntity):
         self._locomotion_is_moving = self.is_moving_intentionally
         self.is_moving_intentionally = False
 
-    def sync_locomotion_from_physics(self):
+    def sync_locomotion_from_physics(self, dt: float):
         """Apply locomotion from post-step physics. Call after physics_engine.step."""
         if self.in_replay:
             return
@@ -159,34 +164,29 @@ class Delver(SkeletalEntity):
             return
         if self.skeleton:
             self.skeleton.position = (s.x, s.y - 3.0)
-        self._update_locomotion(s, self._locomotion_is_moving)
+        self._update_locomotion(s, self._locomotion_is_moving, dt)
 
     def draw(self, dt: float):
         if self.skeleton:
             self.skeleton.draw(dt)
 
-    def _update_locomotion(self, state, is_moving: bool):
-        # Hold JUMP through the whole ascent (set by jump() on the prior frame).
-        if self.locomotion_state == DelverLocomotionState.JUMP and state.vy > 0:
-            if self.skeleton:
-                self._update_tilt(state, is_moving)
-            return
-
+    def _update_locomotion(self, state, is_moving: bool, dt: float):
         self.update_locomotion_state(
             is_on_ground=state.is_on_ground,
             vy=state.vy,
             is_moving=is_moving,
+            dt=dt,
         )
 
         if self.skeleton:
             self._update_tilt(state, is_moving)
 
+    def _holds_locomotion_state(self, is_on_ground: bool, vy: float) -> bool:
+        # Hold JUMP through the whole ascent (set by jump() on the prior frame).
+        return self.locomotion_state == DelverLocomotionState.JUMP and vy > 0
+
     def _update_tilt(self, state, is_moving: bool):
-        is_airborne = self.locomotion_state in (
-            LocomotionState.GO_UP,
-            LocomotionState.FALL,
-            DelverLocomotionState.JUMP,
-        )
+        is_airborne = self.locomotion_state in self.AIRBORNE_STATES
         if is_airborne and is_moving:
             self.target_angle = (
                 self.AIR_TILT_ANGLE if self.scale[0] > 0 else -self.AIR_TILT_ANGLE

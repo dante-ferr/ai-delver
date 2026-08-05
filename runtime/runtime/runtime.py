@@ -110,7 +110,7 @@ class Runtime:
             self.physics_engine.step(dt)
             # Locomotion (esp. JUMP) must see post-takeoff velocity, not the
             # pre-step grounded pose from Delver.update.
-            self.delver.sync_locomotion_from_physics()
+            self.delver.sync_locomotion_from_physics(dt)
 
     def run(self):
         self.running = True

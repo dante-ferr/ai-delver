@@ -68,7 +68,7 @@ max_step = 5.5
 reset_jump = 28.0
 
 # Silhouette thickness: morphological dilate passes after fill (0 = off).
-bulk_inflate = 3
+bulk_inflate = 2
 
 # Physics-driven fold shades (same color as AA). Scores come from live mesh
 # compression + curvature; paint when score >= shade_threshold.

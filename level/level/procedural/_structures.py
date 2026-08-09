@@ -232,6 +232,106 @@ def try_pit(
     )
 
 
+def try_short_jump_ceiling(
+    grid: SketchGrid,
+    head: PathHead,
+    *,
+    gap: int,
+    landing_width: int,
+    delver_height: int,
+    strip_width: int,
+    span_edge_overlap: int = 2,
+) -> PathHead | None:
+    """Same-height gap under a low ceiling, forcing a short hop.
+
+    Unlike ``try_pit``, clearance is clamped to ``delver_height`` (no jump vault),
+    so a full hold hits the ceiling spikes finalize hangs above the standing
+    envelope. The gap columns become spike-floored pits; the ceiling strip is
+    registered on ``grid.short_jump_ceilings`` as ``(x0, x1, floor_y)``.
+    """
+    if gap < 1 or landing_width < 1 or delver_height < 1:
+        return None
+    takeoff_y = head.floor_y
+    tip = head.tip_x
+    dh = max(1, int(delver_height))
+    overlap = max(1, min(head.segment.width, landing_width, int(span_edge_overlap)))
+    if head.direction > 0:
+        gap_x0 = tip
+        gap_x1 = tip + gap
+        land_x0 = gap_x1
+        land_x1 = land_x0 + landing_width
+        takeoff_span_x0 = max(head.segment.x0, head.segment.x1 - overlap)
+        takeoff_span_x1 = head.segment.x1
+    else:
+        gap_x1 = tip + 1
+        gap_x0 = gap_x1 - gap
+        land_x1 = gap_x0
+        land_x0 = land_x1 - landing_width
+        takeoff_span_x0 = head.segment.x0
+        takeoff_span_x1 = min(head.segment.x1, head.segment.x0 + overlap)
+
+    from level.sketch.platforming_limits import compute_platforming_limits
+    import math
+
+    limits = compute_platforming_limits()
+    min_pit_depth = max(5, math.ceil(limits.max_jump_height_tiles) + 1)
+    for x in range(gap_x0, gap_x1):
+        for y in range(takeoff_y, takeoff_y + min_pit_depth + 1):
+            if grid.is_platform(x, y):
+                return None
+
+    for x in range(land_x0, land_x1):
+        if not grid.paint_platform(x, takeoff_y):
+            return None
+
+    # Standing corridor only — no JH+DH vault (that would open the ceiling).
+    paint_span_clearance(
+        grid,
+        takeoff_x0=takeoff_span_x0,
+        takeoff_x1=takeoff_span_x1,
+        takeoff_y=takeoff_y,
+        land_x0=land_x0,
+        land_x1=land_x1,
+        land_y=takeoff_y,
+        height=dh,
+        floor_clearance_h=dh,
+        landing_edge_overlap=overlap,
+        requires_jump=True,
+    )
+    paint_floor_clearance(
+        grid,
+        x0=takeoff_span_x0,
+        x1=takeoff_span_x1,
+        floor_y=takeoff_y,
+        height=dh,
+    )
+
+    for x in range(gap_x0, gap_x1):
+        grid.pit_columns.add(x)
+
+    # Ceiling strip covers the gap and is padded toward ``strip_width``.
+    strip_w = max(gap, int(strip_width))
+    gap_mid = (gap_x0 + gap_x1) / 2.0
+    strip_x0 = int(math.floor(gap_mid - strip_w / 2.0))
+    strip_x1 = strip_x0 + strip_w
+    # Keep the strip over the jump window (gap + both lips).
+    window_x0 = min(takeoff_span_x0, land_x0, gap_x0)
+    window_x1 = max(takeoff_span_x1, land_x1, gap_x1)
+    strip_x0 = max(strip_x0, window_x0)
+    strip_x1 = min(strip_x1, window_x1)
+    if strip_x1 - strip_x0 < gap:
+        strip_x0, strip_x1 = gap_x0, gap_x1
+    grid.short_jump_ceilings.append((strip_x0, strip_x1, takeoff_y))
+
+    seg = FloorSeg(land_x0, land_x1, takeoff_y)
+    return PathHead(
+        head.direction,
+        seg,
+        prev_floor_y=takeoff_y,
+        clearance_h=dh,
+    )
+
+
 def try_floor_height_shift(
     grid: SketchGrid,
     head: PathHead,

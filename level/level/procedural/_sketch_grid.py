@@ -17,6 +17,10 @@ class SketchGrid:
     def __init__(self) -> None:
         self._cells: dict[tuple[int, int], CellKind] = {}
         self.pit_columns: set[int] = set()
+        # Same-height short-hop gaps with low ceiling spikes: (x0, x1, floor_y)
+        # inclusive-exclusive x in sketch space. Finalize clamps corridor height
+        # and hangs spikes that punish full jumps while allowing short hops.
+        self.short_jump_ceilings: list[tuple[int, int, int]] = []
         self.min_x = 0
         self.max_x = -1
         self.min_y = 0

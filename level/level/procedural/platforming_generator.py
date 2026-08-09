@@ -24,6 +24,7 @@ from level.procedural._structures import (
     try_continue,
     try_floor_height_shift,
     try_pit,
+    try_short_jump_ceiling,
     try_switchback,
     try_turn,
 )
@@ -46,6 +47,8 @@ class PhaseConstraints:
     name: str = "free"
     allow_pits: bool = True
     allow_floor_height_shifts: bool = True
+    # Advanced: same-height gaps under low ceiling spikes (forces short hops).
+    allow_short_jump_ceilings: bool = False
     max_gap_tiles: int | None = None  # None / 0 → physics for chosen delta
     max_rise_tiles: int | None = None  # None / 0 → jump height
     max_fall_tiles: int | None = None  # None / 0 → config max_fall_height
@@ -239,6 +242,9 @@ class ProceduralPlatformingGenerator:
             ),
             ceiling_spike_odds=float(self.cfg.get("ceiling_spike_trap_odds", 0.6)),
             wall_spike_odds=float(self.cfg.get("wall_spike_trap_odds", 1.0)),
+            short_jump_ceiling_min_air_tiles=int(
+                self.cfg.get("short_jump_ceiling_min_air_tiles", 5)
+            ),
             rng=self.rng,
         )
 
@@ -290,6 +296,15 @@ class ProceduralPlatformingGenerator:
             result = self._apply_structure(grid, head, pick, clearance)
             if result is not None:
                 # Continuity tracks ambient floor clearance only (already sampled).
+                if (
+                    self.phase.allow_short_jump_ceilings
+                    and pick == "continue"
+                    and self.rng.random()
+                    < float(self.cfg.get("short_jump_ceiling_odds", 0.0))
+                ):
+                    hopped = self._try_short_jump_ceiling(grid, result)
+                    if hopped is not None:
+                        return hopped
                 if pick in ("continue", "shift", "pit") and self.rng.random() < float(
                     self.cfg.DELAY_LEDGE_ODDS
                 ):
@@ -573,6 +588,39 @@ class ProceduralPlatformingGenerator:
             span_edge_overlap=overlap,
         )
         return second if second is not None else first
+
+    def _try_short_jump_ceiling(
+        self,
+        grid: SketchGrid,
+        head: PathHead,
+    ) -> PathHead | None:
+        """Same-height gap under a low ceiling spike strip (short-hop training)."""
+        if not self.phase.allow_short_jump_ceilings:
+            return None
+        if not self.phase.allow_pits:
+            return None
+        gap_lo = max(1, int(self.cfg.get("short_jump_ceiling_min_gap_tiles", 1)))
+        gap_hi = max(gap_lo, int(self.cfg.get("short_jump_ceiling_max_gap_tiles", 3)))
+        # Never exceed the phase / physics same-height budget.
+        physics_cap = self.max_gap_for_delta(0)
+        gap_hi = min(gap_hi, max(1, physics_cap))
+        if gap_hi < gap_lo:
+            return None
+        gap = self.rng.randint(gap_lo, gap_hi)
+
+        strip_lo = max(gap, int(self.cfg.get("short_jump_ceiling_min_width", 3)))
+        strip_hi = max(strip_lo, int(self.cfg.get("short_jump_ceiling_max_width", 5)))
+        strip_w = self.rng.randint(strip_lo, strip_hi)
+
+        return try_short_jump_ceiling(
+            grid,
+            head,
+            gap=gap,
+            landing_width=self._sample_width(),
+            delver_height=self.delver_height,
+            strip_width=strip_w,
+            span_edge_overlap=self._span_edge_overlap(),
+        )
 
     def _delay_clear_radius(self, ledge_w: int) -> int:
         """Horizontal clear runway on each side of a delay bump.

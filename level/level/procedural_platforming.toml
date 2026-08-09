@@ -89,6 +89,18 @@ delay_ledge_odds = 0.35
 delay_ledge_width = 2
 delay_ledge_min_height_tiles = 1
 delay_ledge_jump_height_fraction = 0.75
+# Advanced short-hop training: same-height gaps under a low ceiling spike
+# strip. Standing is safe; a full jump hits the spikes; a short hop clears.
+# Gated by phase ``allow_short_jump_ceilings`` (off in early curriculum).
+short_jump_ceiling_odds = 0.35
+short_jump_ceiling_min_gap_tiles = 1
+short_jump_ceiling_max_gap_tiles = 3
+short_jump_ceiling_min_width = 3
+short_jump_ceiling_max_width = 5
+# Empty air tiles between the floor surface and the ceiling spike row
+# (exclusive of both). Must be ≥ Delver height so standing fits; 5 leaves
+# two tiles above the head so short hops are not frame-perfect.
+short_jump_ceiling_min_air_tiles = 5
 # Spike trap decoration. Pit floors always carry a full spike strip (extremity
 # corner cells included — they point up like the rest of the row), and pit
 # internal walls stay clean. Spikes never clash on internal corners: two
@@ -173,9 +185,25 @@ pit_weight = 2.0
 floor_height_shift_weight = 3.0
 
 [[phases]]
+name = "short_jumps"
+allow_pits = true
+allow_floor_height_shifts = false
+allow_short_jump_ceilings = true
+max_gap_tiles = 3
+max_rise_tiles = 0
+max_fall_tiles = 0
+force_delta_h = 0
+min_path_steps = 5
+max_path_steps = 10
+continue_weight = 4.0
+pit_weight = 1.5
+floor_height_shift_weight = 0.0
+
+[[phases]]
 name = "mixed"
 allow_pits = true
 allow_floor_height_shifts = true
+allow_short_jump_ceilings = true
 max_gap_tiles = 0
 max_rise_tiles = 0
 max_fall_tiles = 0

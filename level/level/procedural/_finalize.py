@@ -25,6 +25,7 @@ def finalize_sketch_dict(
     ceiling_gallery_raise: int = 2,
     ceiling_spike_odds: float = 0.6,
     wall_spike_odds: float = 1.0,
+    short_jump_ceiling_min_air_tiles: int = 5,
     rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Build a dense sketch dict with walls, exterior fill, actors, and hazards.
@@ -48,6 +49,12 @@ def finalize_sketch_dict(
     corridor height; only optional jumps can reach them. Strip lengths are
     sampled from ``spike_group_range`` so spikes appear grouped, and wall
     spikes may mount the raised gallery end walls above the envelope.
+
+    Short-jump ceilings (registered during path growth) clamp a stretch so
+    there are at least ``short_jump_ceiling_min_air_tiles`` empty cells between
+    the floor and the spike row (standing fits; a full jump still hits; a
+    short hop clears) — used for advanced jump-cut training.
+
     Internal corners never show spikes on both adjoining surfaces: 4-adjacent
     spikes always share one orientation.
 
@@ -63,10 +70,19 @@ def finalize_sketch_dict(
 
     limits = compute_platforming_limits()
     bottom_margin_tiles = max(5, math.ceil(limits.max_jump_height_tiles) + 1)
+    dh = max(1, int(limits.delver_height_tiles))
+    min_air = max(dh, int(short_jump_ceiling_min_air_tiles))
 
     min_x, min_y, max_x, max_y = grid.bounds()
-    # Reserve air above the highest painted cell for clearance / actors.
-    min_y -= max(0, int(top_margin_tiles))
+    # Short-jump ceilings need spike + master above the standing corridor, which
+    # is taller than the DH clearance painted during generation — grow the top
+    # margin so master_y stays inside the playable interior (not the perimeter).
+    top_margin = max(0, int(top_margin_tiles))
+    if grid.short_jump_ceilings:
+        # master_y ≈ dh + top + pad - min_air - 1; require ≥ 1.
+        pad_for_top = max(0, int(pad_tiles))
+        top_margin = max(top_margin, min_air - dh - pad_for_top + 2)
+    min_y -= top_margin
     max_y += bottom_margin_tiles
     pad = max(0, int(pad_tiles))
 
@@ -264,6 +280,47 @@ def finalize_sketch_dict(
             spikes.discard(spike)
             platforms.add(spike)
 
+    # Short-jump ceilings: leave ≥ min_air empty tiles between floor and spike
+    # so short hops are not frame-perfect, while a full jump still reaches them.
+    short_jump_columns: set[int] = set()
+    for gx0, gx1, gfy in grid.short_jump_ceilings:
+        x0 = gx0 - origin_x + 1
+        x1 = gx1 - origin_x + 1
+        floor_y = gfy - origin_y + 1
+        if not (1 < floor_y < height - 1):
+            continue
+        # Empty cells are (spike_y+1) .. (floor_y-1); count = floor_y - spike_y - 1.
+        spike_y = floor_y - min_air - 1
+        master_y = spike_y - 1
+        if master_y < 1 or spike_y >= floor_y - dh:
+            continue
+        for x in range(max(1, x0), min(width - 1, x1)):
+            short_jump_columns.add(x)
+            # Standing air (Delver height) plus the air band up to the spike.
+            for y in range(spike_y + 1, floor_y):
+                cell = (x, y)
+                platforms.discard(cell)
+                playable_air.add(cell)
+                spikes.discard(cell)
+            # Spike hangs into that band; solid rock above it is the master.
+            spike_cell = (x, spike_y)
+            platforms.discard(spike_cell)
+            playable_air.discard(spike_cell)
+            spikes.add(spike_cell)
+            for y in range(1, spike_y):
+                cell = (x, y)
+                playable_air.discard(cell)
+                spikes.discard(cell)
+                platforms.add(cell)
+            platforms.add((x, master_y))
+            playable_air.discard((x, master_y))
+            spikes.discard((x, master_y))
+
+    for spike in list(spikes):
+        if not _master_directions(spike, platforms):
+            spikes.discard(spike)
+            platforms.add(spike)
+
     _place_spike_galleries(
         platforms=platforms,
         playable_air=playable_air,
@@ -278,6 +335,7 @@ def finalize_sketch_dict(
         ceiling_gallery_raise=ceiling_gallery_raise,
         ceiling_spike_odds=ceiling_spike_odds,
         wall_spike_odds=wall_spike_odds,
+        blocked_columns=short_jump_columns,
         rng=rng,
     )
 
@@ -332,6 +390,7 @@ def _place_spike_galleries(
     ceiling_gallery_raise: int,
     ceiling_spike_odds: float,
     wall_spike_odds: float,
+    blocked_columns: set[int] | None = None,
     rng: random.Random,
 ) -> None:
     """Raise ceilings into galleries above the movement envelope; apply strips.
@@ -362,6 +421,8 @@ def _place_spike_galleries(
         ax, _ = anchor
         fw, _ = size
         actor_columns.update(range(ax - 1, ax + fw + 1))
+    if blocked_columns:
+        actor_columns |= blocked_columns
 
     # Candidate columns: an exposed floor with its open-air envelope above.
     # eligible[x] = (floor_y, envelope_top).

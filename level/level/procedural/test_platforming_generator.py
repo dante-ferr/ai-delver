@@ -132,7 +132,13 @@ class TestClearanceGenerator(unittest.TestCase):
         phases = load_phases()
         names = [p.name for p in phases]
         self.assertIn("flat_run", names)
+        self.assertIn("short_jumps", names)
         self.assertIn("mixed", names)
+        short = next(p for p in phases if p.name == "short_jumps")
+        self.assertTrue(short.allow_short_jump_ceilings)
+        self.assertFalse(short.allow_floor_height_shifts)
+        early = next(p for p in phases if p.name == "flat_run")
+        self.assertFalse(early.allow_short_jump_ceilings)
 
     def test_finalize_fills_exterior_not_corridor(self):
         gen = ProceduralPlatformingGenerator(
@@ -340,6 +346,103 @@ class TestClearanceGenerator(unittest.TestCase):
         # With enough seeds we should see more than one height when the range allows.
         if max_rise > min_rise:
             self.assertGreaterEqual(len(heights), 2)
+
+    def test_short_jump_ceiling_forces_low_spike_above_standing(self):
+        from level.procedural._finalize import finalize_sketch_dict
+        from level.procedural._sketch_grid import SketchGrid
+        from level.procedural._structures import (
+            PathHead,
+            paint_floor_run,
+            try_short_jump_ceiling,
+        )
+
+        dh = 3
+        min_air = 5
+        approach_y = 16
+        grid = SketchGrid()
+        start = paint_floor_run(grid, x0=0, x1=10, floor_y=approach_y, clearance_h=dh)
+        head = PathHead(1, start, None)
+        result = try_short_jump_ceiling(
+            grid,
+            head,
+            gap=2,
+            landing_width=5,
+            delver_height=dh,
+            strip_width=4,
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(grid.short_jump_ceilings)
+        self.assertTrue(grid.pit_columns)
+
+        sketch = finalize_sketch_dict(
+            grid,
+            name="short_jump",
+            start_seg=start,
+            end_seg=result.segment,
+            short_jump_ceiling_min_air_tiles=min_air,
+            ceiling_spike_odds=0.0,
+            wall_spike_odds=0.0,
+        )
+        cells = sketch["cells"]
+        height = len(cells)
+        width = len(cells[0])
+
+        def has(x, y, label):
+            if not (0 <= x < width and 0 <= y < height):
+                return False
+            c = cells[y][x]
+            return bool(c) and label in (c if isinstance(c, list) else [c])
+
+        ceiling_spikes = []
+        for y in range(height):
+            for x in range(width):
+                if has(x, y, "spike_trap") and has(x, y - 1, "platform"):
+                    ceiling_spikes.append((x, y))
+        self.assertTrue(ceiling_spikes, "Expected hanging ceiling spikes")
+
+        lip_clearances: list[int] = []
+        for sx, sy in ceiling_spikes:
+            self.assertTrue(has(sx, sy - 1, "platform"))
+            self.assertFalse(has(sx, sy + 1, "platform"))
+            air_run = 0
+            y = sy + 1
+            while y < height - 1 and not has(sx, y, "platform") and not has(
+                sx, y, "spike_trap"
+            ):
+                air_run += 1
+                y += 1
+            # Lip columns stop at the walking floor after exactly min_air cells;
+            # gap columns continue into the pit (longer air run).
+            self.assertGreaterEqual(air_run, min_air)
+            if air_run == min_air:
+                lip_clearances.append(air_run)
+            # Full jump from the lip floor still reaches the spike row.
+            floor_if_lip = sy + min_air + 1
+            apex_y = floor_if_lip - dh - 4  # JH ≈ 4
+            self.assertLessEqual(apex_y, sy)
+        self.assertTrue(
+            lip_clearances,
+            "Expected at least one lip column with exact min_air clearance",
+        )
+
+    def test_short_jump_ceiling_disabled_without_phase_flag(self):
+        gen = ProceduralPlatformingGenerator(
+            seed=0,
+            phase=PhaseConstraints(
+                name="no_sj",
+                allow_pits=True,
+                allow_floor_height_shifts=True,
+                allow_short_jump_ceilings=False,
+            ),
+        )
+        self.assertFalse(gen.phase.allow_short_jump_ceilings)
+        from level.procedural._sketch_grid import SketchGrid
+        from level.procedural._structures import PathHead, paint_floor_run
+
+        grid = SketchGrid()
+        start = paint_floor_run(grid, x0=0, x1=8, floor_y=12, clearance_h=3)
+        head = PathHead(1, start, None)
+        self.assertIsNone(gen._try_short_jump_ceiling(grid, head))
 
     def test_span_clearance_is_takeoff_anchored(self):
         from level.procedural._clearance import paint_span_clearance, span_ceiling_y

@@ -62,7 +62,7 @@ Physics TOMLs (delver.toml + world.toml)
 ### E. Configuration & Testing
 - **Centralized TOML**: Configured via `level/level/procedural_platforming.toml`.
 - **Travel Direction Bias**: `ltr_direction_bias` in $[-1, 1]$ controls level orientation: $+1$ always left-to-right, $-1$ always right-to-left, $0$ equal odds ($P(\text{LTR}) = (1 + \text{bias}) / 2$). Extremes short-circuit without drawing RNG, so $\text{bias} = \pm 1$ keeps seeds exactly mirrored between orientations.
-- **Test Suite**: 37 automated unit tests in `level/level/procedural/test_platforming_generator.py` covering delta gap caching, seed reproducibility, solid perimeters, unblocked headroom, spike-floored pit depth/alignment, full-width pit strips, clean pit internal walls, single-orientation constraint for adjacent spikes (no corner clashes), grouped ceiling strips raised above the movement envelope, neighbor-pit bridge width, delay-ledge short bump (variable height + clear radius), importer hazard placement, solid fill under climb landings, floating platform tile detection, and travel direction bias orientation/invariants.
+- **Test Suite**: 39 automated unit tests in `level/level/procedural/test_platforming_generator.py` covering delta gap caching, seed reproducibility, solid perimeters, unblocked headroom, spike-floored pit depth/alignment, full-width pit strips, clean pit internal walls, single-orientation constraint for adjacent spikes (no corner clashes), grouped ceiling strips raised above the movement envelope, neighbor-pit bridge width, delay-ledge short bump (variable height + clear radius), short-jump ceiling spikes (phase-gated), importer hazard placement, solid fill under climb landings, floating platform tile detection, and travel direction bias orientation/invariants.
 
 ---
 
@@ -75,10 +75,13 @@ Physics TOMLs (delver.toml + world.toml)
 2. **Pattern Overlays**:
    - Neighbor pits and delay ledges are active overlays (not stubs). Neighbor pits are planned as a pair before the first gap so the solid between shafts is exactly `neighbor_pit_bridge_width` (default 2). Delay ledges are a short floor-height bump whose rise is sampled between `delay_ledge_min_height_tiles` and ~¾ JH; a clear runway of radius `(recommended_max_gap − delay_ledge_width) / 2` is enforced on each side so the bump sits in a same-height-max-gap-wide window. Tuned via `neighbor_pit_bridge_odds` / `delay_ledge_odds` with plain `pit_weight` kept near continue so the patterns get room to fire.
 
-3. **Curriculum Training Integration**:
-   - Integrate `curriculum.py` phases into the RL training server so Delvers train progressively across obstacle-specific phases (`flat_run` $\rightarrow$ `same_height_pits` $\rightarrow$ `rises` $\rightarrow$ `falls` $\rightarrow$ `mixed`).
+3. **Short-Jump Ceiling Spikes (Advanced Training)**:
+   - Same-height gaps under a low ceiling spike strip force jump-cut short hops: standing is safe, a full hold hits the spikes. At least `short_jump_ceiling_min_air_tiles` (default 5) empty cells sit between floor and spike so short hops are not frame-perfect. Gated by phase `allow_short_jump_ceilings` (curriculum `short_jumps` + `mixed`, and free-mix `hard`); early phases keep it off. Odds/gap/width knobs live in `procedural_platforming.toml`.
 
-4. **Directional Turn Re-enabling**:
+4. **Curriculum Training Integration**:
+   - Integrate `curriculum.py` phases into the RL training server so Delvers train progressively across obstacle-specific phases (`flat_run` → `same_height_pits` → `rises` → `falls` → `short_jumps` → `mixed`).
+
+5. **Directional Turn Re-enabling**:
    - Turn-arounds (`turn_weight` and `switchback_weight`) are currently disabled ($0.0$) in `procedural_platforming.toml` for single-path linearity validation. Re-enable them when curriculum phases require vertical switchbacks.
 
 ---

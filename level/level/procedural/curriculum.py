@@ -76,6 +76,9 @@ def _phase_from_dict(entry: dict[str, Any]) -> PhaseConstraints:
         name=str(entry.get("name", "unnamed")),
         allow_pits=bool(entry.get("allow_pits", True)),
         allow_floor_height_shifts=bool(entry.get("allow_floor_height_shifts", True)),
+        allow_short_jump_ceilings=bool(
+            entry.get("allow_short_jump_ceilings", False)
+        ),
         max_gap_tiles=_opt_int("max_gap_tiles"),
         max_rise_tiles=_opt_int("max_rise_tiles"),
         max_fall_tiles=_opt_int("max_fall_tiles"),
@@ -92,5 +95,10 @@ def _phase_from_dict(entry: dict[str, Any]) -> PhaseConstraints:
     )
     # flat_run sets max_gap_tiles=0 meaning no pits — already handled via allow_pits.
     if phase.name == "flat_run":
-        phase = replace(phase, allow_pits=False, allow_floor_height_shifts=False)
+        phase = replace(
+            phase,
+            allow_pits=False,
+            allow_floor_height_shifts=False,
+            allow_short_jump_ceilings=False,
+        )
     return phase

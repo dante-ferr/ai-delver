@@ -79,6 +79,9 @@ def _phase_from_dict(entry: dict[str, Any]) -> PhaseConstraints:
         allow_short_jump_ceilings=bool(
             entry.get("allow_short_jump_ceilings", False)
         ),
+        allow_floating_platform_pits=bool(
+            entry.get("allow_floating_platform_pits", False)
+        ),
         max_gap_tiles=_opt_int("max_gap_tiles"),
         max_rise_tiles=_opt_int("max_rise_tiles"),
         max_fall_tiles=_opt_int("max_fall_tiles"),
@@ -100,5 +103,6 @@ def _phase_from_dict(entry: dict[str, Any]) -> PhaseConstraints:
             allow_pits=False,
             allow_floor_height_shifts=False,
             allow_short_jump_ceilings=False,
+            allow_floating_platform_pits=False,
         )
     return phase

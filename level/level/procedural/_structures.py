@@ -232,6 +232,147 @@ def try_pit(
     )
 
 
+def _facing_takeoff_band(
+    seg: FloorSeg, direction: int, overlap: int
+) -> tuple[int, int]:
+    ov = max(1, min(seg.width, overlap))
+    if direction > 0:
+        return max(seg.x0, seg.x1 - ov), seg.x1
+    return seg.x0, min(seg.x1, seg.x0 + ov)
+
+
+def try_floating_platform_pit(
+    grid: SketchGrid,
+    head: PathHead,
+    *,
+    hops: list[int],
+    float_widths: list[int],
+    landing_width: int,
+    clearance_h: int,
+    span_clearance_h: int,
+    span_edge_overlap: int = 2,
+) -> PathHead | None:
+    """Same-height over-reach pit broken by floating platforms at takeoff height.
+
+    ``hops`` are empty column counts (each hop ≤ physics max). ``float_widths``
+    must have ``len(hops) - 1`` entries. The full pit interior — hops and the
+    columns under the floats — is registered in ``pit_columns`` so finalize
+    carves one spike-floored shaft; slabs are listed on
+    ``grid.floating_platforms``.
+    """
+    if (
+        len(hops) < 2
+        or landing_width < 1
+        or len(float_widths) != len(hops) - 1
+        or any(h < 1 for h in hops)
+        or any(w < 1 for w in float_widths)
+    ):
+        return None
+
+    takeoff_y = head.floor_y
+    from level.sketch.platforming_limits import compute_platforming_limits
+    import math
+
+    limits = compute_platforming_limits()
+    min_pit_depth = max(5, math.ceil(limits.max_jump_height_tiles) + 1)
+    overlap = max(1, int(span_edge_overlap))
+
+    hop_spans: list[tuple[int, int]] = []
+    float_segs: list[FloorSeg] = []
+    cursor = head.tip_x
+    direction = head.direction
+
+    def _span(width: int) -> tuple[int, int, int]:
+        if direction > 0:
+            x0, x1 = cursor, cursor + width
+            return x0, x1, x1
+        x1 = cursor + 1
+        x0 = x1 - width
+        return x0, x1, x0 - 1
+
+    for i, hop in enumerate(hops):
+        x0, x1, cursor = _span(hop)
+        hop_spans.append((x0, x1))
+        if i < len(float_widths):
+            fx0, fx1, cursor = _span(float_widths[i])
+            float_segs.append(FloorSeg(fx0, fx1, takeoff_y))
+    land_x0, land_x1, _cursor = _span(landing_width)
+
+    for x0, x1 in hop_spans:
+        for x in range(x0, x1):
+            for y in range(takeoff_y, takeoff_y + min_pit_depth + 1):
+                if grid.is_platform(x, y):
+                    return None
+    for seg in float_segs:
+        for x in range(seg.x0, seg.x1):
+            for y in range(takeoff_y + 1, takeoff_y + min_pit_depth + 1):
+                if grid.is_platform(x, y):
+                    return None
+
+    if not can_place_floor_run(grid, x0=land_x0, x1=land_x1, floor_y=takeoff_y):
+        return None
+    for seg in float_segs:
+        if not can_place_floor_run(grid, x0=seg.x0, x1=seg.x1, floor_y=seg.y):
+            return None
+
+    for seg in float_segs:
+        for x in range(seg.x0, seg.x1):
+            if not grid.paint_platform(x, takeoff_y):
+                return None
+        grid.floating_platforms.append((seg.x0, seg.x1, takeoff_y))
+    for x in range(land_x0, land_x1):
+        if not grid.paint_platform(x, takeoff_y):
+            return None
+
+    platforms: list[FloorSeg] = [head.segment, *float_segs, FloorSeg(land_x0, land_x1, takeoff_y)]
+    for takeoff, land in zip(platforms, platforms[1:]):
+        takeoff_span_x0, takeoff_span_x1 = _facing_takeoff_band(
+            takeoff, direction, overlap
+        )
+        land_ov = max(1, min(takeoff.width, land.width, overlap))
+        paint_span_clearance(
+            grid,
+            takeoff_x0=takeoff_span_x0,
+            takeoff_x1=takeoff_span_x1,
+            takeoff_y=takeoff_y,
+            land_x0=land.x0,
+            land_x1=land.x1,
+            land_y=takeoff_y,
+            height=span_clearance_h,
+            floor_clearance_h=clearance_h,
+            landing_edge_overlap=land_ov,
+            requires_jump=True,
+        )
+        paint_floor_clearance(
+            grid,
+            x0=takeoff_span_x0,
+            x1=takeoff_span_x1,
+            floor_y=takeoff_y,
+            height=max(
+                head.clearance_h,
+                clearance_height_for_edge(
+                    edge_y=takeoff_y,
+                    takeoff_y=takeoff_y,
+                    span_height=span_clearance_h,
+                    floor_clearance=clearance_h,
+                ),
+            ),
+        )
+
+    pit_x0 = min(x0 for x0, _x1 in hop_spans)
+    pit_x1 = max(x1 for _x0, x1 in hop_spans)
+    for x in range(pit_x0, pit_x1):
+        grid.pit_columns.add(x)
+
+    landing = FloorSeg(land_x0, land_x1, takeoff_y)
+    return PathHead(
+        direction,
+        landing,
+        prev_floor_y=takeoff_y,
+        clearance_h=clearance_h,
+    )
+
+
 def try_short_jump_ceiling(
     grid: SketchGrid,
     head: PathHead,

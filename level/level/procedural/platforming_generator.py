@@ -22,6 +22,7 @@ from level.procedural._structures import (
     can_turn,
     paint_floor_run,
     try_continue,
+    try_floating_platform_pit,
     try_floor_height_shift,
     try_pit,
     try_short_jump_ceiling,
@@ -40,6 +41,35 @@ def _clamp(value: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, value))
 
 
+def _partition_sum(
+    rng: random.Random,
+    total: int,
+    n: int,
+    lo: int,
+    hi: int,
+) -> list[int] | None:
+    """Split ``total`` into ``n`` integers each in ``[lo, hi]``."""
+    if n < 1 or lo > hi or total < n * lo or total > n * hi:
+        return None
+    remaining = total
+    parts: list[int] = []
+    for i in range(n):
+        left = n - i
+        max_this = min(hi, remaining - lo * (left - 1))
+        min_this = max(lo, remaining - hi * (left - 1))
+        if min_this > max_this:
+            return None
+        if left == 1:
+            val = remaining
+        else:
+            val = rng.randint(min_this, max_this)
+        parts.append(val)
+        remaining -= val
+    if remaining != 0:
+        return None
+    return parts
+
+
 @dataclass(frozen=True)
 class PhaseConstraints:
     """Optional per-phase overrides for structure selection / budgets."""
@@ -49,6 +79,8 @@ class PhaseConstraints:
     allow_floor_height_shifts: bool = True
     # Advanced: same-height gaps under low ceiling spikes (forces short hops).
     allow_short_jump_ceilings: bool = False
+    # Same-height pits wider than physics max, broken by floating platforms.
+    allow_floating_platform_pits: bool = False
     max_gap_tiles: int | None = None  # None / 0 → physics for chosen delta
     max_rise_tiles: int | None = None  # None / 0 → jump height
     max_fall_tiles: int | None = None  # None / 0 → config max_fall_height
@@ -77,6 +109,7 @@ class ProceduralPlatformingGenerator:
         self.limits = limits or compute_platforming_limits()
         self.phase = phase or PhaseConstraints()
         self.cfg = cfg if cfg is not None else procedural_config
+        self.last_grid: SketchGrid | None = None
 
         self.delver_height = int(self.limits.delver_height_tiles)
         self.jump_height = int(self.limits.recommended_max_rise_tiles)
@@ -221,6 +254,7 @@ class ProceduralPlatformingGenerator:
                 path_segments.append(head.segment)
                 goal_seg = head.segment
 
+        self.last_grid = grid
         return finalize_sketch_dict(
             grid,
             name=name,
@@ -356,6 +390,20 @@ class ProceduralPlatformingGenerator:
         if kind == "pit":
             if not self.phase.allow_pits:
                 return None
+            if (
+                self.phase.allow_floating_platform_pits
+                and self.rng.random()
+                < float(self.cfg.get("floating_platform_pit_odds", 0.0))
+            ):
+                floated = self._try_floating_platform_pit(
+                    grid,
+                    head,
+                    clearance_h=next_h,
+                    span_clearance_h=span_h,
+                    span_edge_overlap=overlap,
+                )
+                if floated is not None:
+                    return floated
             delta_h = self._sample_delta_h()
             min_depth = max(5, math.ceil(self.limits.max_jump_height_tiles) + 1)
             if delta_h < 0 and abs(delta_h) < min_depth:
@@ -509,6 +557,64 @@ class ProceduralPlatformingGenerator:
         if max_gap < min_gap:
             return None
         return self.rng.randint(min_gap, max_gap)
+
+    def _physics_same_height_max_gap(self) -> int:
+        """Physics cap for same-height hops (not clamped by phase max_gap_tiles)."""
+        return max(0, max_gap_tiles_for_delta_height(0))
+
+    def _try_floating_platform_pit(
+        self,
+        grid: SketchGrid,
+        head: PathHead,
+        *,
+        clearance_h: int,
+        span_clearance_h: int,
+        span_edge_overlap: int,
+    ) -> PathHead | None:
+        """Place a same-height over-reach pit with a floating-platform chain."""
+        if not self.phase.allow_floating_platform_pits:
+            return None
+        layout = self._sample_floating_pit_layout()
+        if layout is None:
+            return None
+        hops, float_widths = layout
+        return try_floating_platform_pit(
+            grid,
+            head,
+            hops=hops,
+            float_widths=float_widths,
+            landing_width=self._sample_width(),
+            clearance_h=clearance_h,
+            span_clearance_h=span_clearance_h,
+            span_edge_overlap=span_edge_overlap,
+        )
+
+    def _sample_floating_pit_layout(self) -> tuple[list[int], list[int]] | None:
+        """Partition over-reach empty tiles into physics-legal hops + float widths."""
+        phys_max = self._physics_same_height_max_gap()
+        hop_min = max(1, int(self.cfg.get("floating_hop_min_gap_tiles", 3)))
+        empty_lo = int(self.cfg.get("floating_pit_min_empty_tiles", 9))
+        empty_hi = int(self.cfg.get("floating_pit_max_empty_tiles", 20))
+        w_lo = max(1, int(self.cfg.get("floating_platform_min_width", 3)))
+        w_hi = max(w_lo, int(self.cfg.get("floating_platform_max_width", 5)))
+        if hop_min > phys_max or empty_lo <= phys_max or empty_hi < empty_lo:
+            return None
+        for _ in range(8):
+            total_empty = self.rng.randint(empty_lo, empty_hi)
+            n_min = max(2, (total_empty + phys_max - 1) // phys_max)
+            n_max = total_empty // hop_min
+            if n_max < n_min:
+                continue
+            n_hops = self.rng.randint(n_min, n_max)
+            hops = _partition_sum(
+                self.rng, total_empty, n_hops, hop_min, phys_max
+            )
+            if hops is None:
+                continue
+            k = n_hops - 1
+            float_widths = [self.rng.randint(w_lo, w_hi) for _ in range(k)]
+            return hops, float_widths
+        return None
 
     def _sample_width(self) -> int:
         lo = int(self.cfg.MIN_PLATFORM_WIDTH)

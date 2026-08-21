@@ -21,6 +21,8 @@ class SketchGrid:
         # inclusive-exclusive x in sketch space. Finalize clamps corridor height
         # and hangs spikes that punish full jumps while allowing short hops.
         self.short_jump_ceilings: list[tuple[int, int, int]] = []
+        # Stepping-stone slabs in over-reach pits: FloorSeg-like (x0, x1, y).
+        self.floating_platforms: list[tuple[int, int, int]] = []
         self.min_x = 0
         self.max_x = -1
         self.min_y = 0

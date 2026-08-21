@@ -76,6 +76,7 @@ def generate_platforming_pack(
             allow_pits=True,
             allow_floor_height_shifts=True,
             allow_short_jump_ceilings=True,
+            allow_floating_platform_pits=True,
             max_gap_tiles=None,
             min_path_steps=int(proc.get("min_path_steps", 8)),
             max_path_steps=int(proc.get("max_path_steps", 14)),

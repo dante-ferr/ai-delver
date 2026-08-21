@@ -101,6 +101,16 @@ short_jump_ceiling_max_width = 5
 # (exclusive of both). Must be ≥ Delver height so standing fits; 5 leaves
 # two tiles above the head so short hops are not frame-perfect.
 short_jump_ceiling_min_air_tiles = 5
+# Over-reach pits: same-height gaps wider than physics max jump reach, broken
+# into hops by floating platforms. Each hop empty width is ≤ physics max;
+# total empty across hops must exceed it. Gated by phase
+# ``allow_floating_platform_pits`` (off in early curriculum).
+floating_platform_pit_odds = 0.35
+floating_platform_min_width = 3
+floating_platform_max_width = 5
+floating_pit_min_empty_tiles = 9
+floating_pit_max_empty_tiles = 20
+floating_hop_min_gap_tiles = 3
 # Spike trap decoration. Pit floors always carry a full spike strip (extremity
 # corner cells included — they point up like the rest of the row), and pit
 # internal walls stay clean. Spikes never clash on internal corners: two
@@ -200,10 +210,26 @@ pit_weight = 1.5
 floor_height_shift_weight = 0.0
 
 [[phases]]
+name = "floating_platforms"
+allow_pits = true
+allow_floor_height_shifts = false
+allow_floating_platform_pits = true
+max_gap_tiles = 8
+max_rise_tiles = 0
+max_fall_tiles = 0
+force_delta_h = 0
+min_path_steps = 5
+max_path_steps = 10
+continue_weight = 3.0
+pit_weight = 4.0
+floor_height_shift_weight = 0.0
+
+[[phases]]
 name = "mixed"
 allow_pits = true
 allow_floor_height_shifts = true
 allow_short_jump_ceilings = true
+allow_floating_platform_pits = true
 max_gap_tiles = 0
 max_rise_tiles = 0
 max_fall_tiles = 0

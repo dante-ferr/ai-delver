@@ -29,9 +29,11 @@ class LevelSketchImporter:
     ) -> Level:
         """Build a Level from a sketch.
 
-        ``format_tiles`` runs autotile neighbor formatting. Pack generation
-        skips it (visual-only; collision is already correct) and the editor
-        can format on open.
+        ``format_tiles`` runs autotile neighbor formatting so each platform's
+        ``display`` atlas coordinate is correct. Saved levels are rendered from
+        those coordinates (playtest / runtime do not re-format on load), so pack
+        generation must leave this on. Pass ``False`` only for throwaway in-memory
+        levels where visuals are unused.
         """
         sketch = data if isinstance(data, LevelSketch) else parse_level_sketch(data)
         # Seal perimeter in the sketch grid first (authoring convenience).

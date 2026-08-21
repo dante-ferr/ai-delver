@@ -133,7 +133,7 @@ def generate_platforming_pack(
                     f"{last_error}"
                 ) from last_error
             t1 = time.perf_counter()
-            level = importer.import_sketch(sketch, format_tiles=False)
+            level = importer.import_sketch(sketch)
             import_ms += (time.perf_counter() - t1) * 1000.0
             save_path = out_root / level_name / "level.json"
             t2 = time.perf_counter()

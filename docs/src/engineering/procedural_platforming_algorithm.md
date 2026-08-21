@@ -253,7 +253,7 @@ If the next structure tried to place a floor through the vault air, `can_place_f
 
 Sketch generation (path growth + finalize) is cheap: a few milliseconds per level at current sizes (path steps 6–10, grids capped at 160×100). Perceived slowness when regenerating packs comes from **importing** the sketch into a full editor `Level` (especially `format_all_tiles` autotiling) and writing JSON, not from the path algorithm.
 
-Physics budgets (`compute_platforming_limits`) are cached and injected into `StructurePlacer` / `ClearancePainter` / `SketchFinalizer` so pit-depth math does not re-parse TOMLs on every paint. Pack generation skips autotile formatting; collision is already correct in the saved tiles. `generate_platforming_pack` reports `generate_ms` / `import_ms` / `save_ms` so the split stays visible.
+Physics budgets (`compute_platforming_limits`) are cached and injected into `StructurePlacer` / `ClearancePainter` / `SketchFinalizer` so pit-depth math does not re-parse TOMLs on every paint. Autotile formatting **must** run before save: platforms are rendered from baked `display` atlas coords, and play/load paths do not re-format. `generate_platforming_pack` reports `generate_ms` / `import_ms` / `save_ms` so the split stays visible.
 
 A Rust rewrite of the generator would not move pack wall-clock at this scale.
 

@@ -124,11 +124,11 @@ class LevelArchiveWindow(ctk.CTkToplevel):
             text_color="#fda4af",
         ).grid(row=0, column=0, padx=12, pady=(10, 4), sticky="w")
 
-        self.matches_scroll = MouseWheelScrollableFrame(
+        self.matches_list = MouseWheelScrollableFrame(
             matches_panel,
             fg_color="transparent",
         )
-        self.matches_scroll.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
+        self.matches_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 8))
 
         self.footer = ctk.CTkFrame(self, fg_color="transparent")
         self.footer.grid(row=3, column=0, columnspan=2, padx=20, pady=(0, 16), sticky="ew")

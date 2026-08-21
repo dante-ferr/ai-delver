@@ -69,6 +69,10 @@ def run_gen_platforming_pack(args):
         curriculum=result.curriculum,
         path=str(result.path),
         seed=result.seed,
+        generate_ms=round(result.generate_ms, 1),
+        import_ms=round(result.import_ms, 1),
+        save_ms=round(result.save_ms, 1),
+        attempts=result.attempts,
         message=(
             f"Generated {len(result.level_names)} levels in group '@{result.group}'"
             + (" (curriculum phases)." if result.curriculum else ".")

@@ -67,6 +67,10 @@ class PlatformingLimits:
     source_delver_toml: str
     source_world_toml: str
 
+    def min_pit_depth_tiles(self) -> int:
+        """Shaft depth that keeps a jump envelope clear of the pit floor."""
+        return max(5, math.ceil(self.max_jump_height_tiles) + 1)
+
 
 def default_delver_toml() -> Path:
     return (
@@ -109,7 +113,44 @@ def compute_platforming_limits(
     the inset pair because ``measures_same_height_coyote_gap_reach`` still caps the
     same-height reach at 8 tiles with both pairs active.
     """
-    params = _physics_params(delver_toml, world_toml, tile_width_px, tile_height_px)
+    delver_path = (
+        Path(delver_toml).resolve() if delver_toml else default_delver_toml().resolve()
+    )
+    world_path = (
+        Path(world_toml).resolve() if world_toml else default_world_toml().resolve()
+    )
+    tile_w = float(
+        tile_width_px if tile_width_px is not None else level_config.TILE_WIDTH
+    )
+    tile_h = float(
+        tile_height_px if tile_height_px is not None else level_config.TILE_HEIGHT
+    )
+    try:
+        delver_mtime = delver_path.stat().st_mtime_ns
+        world_mtime = world_path.stat().st_mtime_ns
+    except OSError:
+        delver_mtime = -1
+        world_mtime = -1
+    return _cached_compute_platforming_limits(
+        str(delver_path),
+        str(world_path),
+        tile_w,
+        tile_h,
+        delver_mtime,
+        world_mtime,
+    )
+
+
+@lru_cache(maxsize=8)
+def _cached_compute_platforming_limits(
+    delver_path: str,
+    world_path: str,
+    tile_w: float,
+    tile_h: float,
+    _delver_mtime: int,
+    _world_mtime: int,
+) -> PlatformingLimits:
+    params = _physics_params(Path(delver_path), Path(world_path), tile_w, tile_h)
     tile_w = params["tile_w"]
     tile_h = params["tile_h"]
     delver_path = params["delver_path"]
@@ -420,6 +461,19 @@ def limits_to_jsonable(limits: PlatformingLimits) -> dict[str, Any]:
 
 
 def _load_toml(path: Path) -> dict[str, Any]:
+    resolved = Path(path).resolve()
+    try:
+        mtime_ns = resolved.stat().st_mtime_ns
+    except OSError as exc:
+        raise PlatformingLimitsError(
+            f"Failed to read physics config '{path}': {exc}"
+        ) from exc
+    return _load_toml_cached(str(resolved), mtime_ns)
+
+
+@lru_cache(maxsize=16)
+def _load_toml_cached(path_str: str, _mtime_ns: int) -> dict[str, Any]:
+    path = Path(path_str)
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:

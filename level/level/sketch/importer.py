@@ -21,7 +21,18 @@ class LevelSketchImporter:
     def __init__(self, factory: LevelFactory | None = None):
         self.factory = factory or LevelFactory()
 
-    def import_sketch(self, data: LevelSketch | dict[str, Any]) -> Level:
+    def import_sketch(
+        self,
+        data: LevelSketch | dict[str, Any],
+        *,
+        format_tiles: bool = True,
+    ) -> Level:
+        """Build a Level from a sketch.
+
+        ``format_tiles`` runs autotile neighbor formatting. Pack generation
+        skips it (visual-only; collision is already correct) and the editor
+        can format on open.
+        """
         sketch = data if isinstance(data, LevelSketch) else parse_level_sketch(data)
         # Seal perimeter in the sketch grid first (authoring convenience).
         sketch = ensure_surrounding_walls(sketch)
@@ -72,7 +83,8 @@ class LevelSketchImporter:
         # 3) Re-seal perimeter after world objects (concurrency can punch holes).
         self._seal_perimeter_platforms(tilemap, sketch.width, sketch.height)
 
-        tilemap.format_all_tiles()
+        if format_tiles:
+            tilemap.format_all_tiles()
         return level
 
     @staticmethod
@@ -100,4 +112,4 @@ class LevelSketchImporter:
         except json.JSONDecodeError as exc:
             raise LevelSketchError(f"Invalid JSON in sketch file '{path}': {exc}") from exc
 
-        return self.import_sketch(data)
+        return self.import_sketch(data, format_tiles=True)

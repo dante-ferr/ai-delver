@@ -2,6 +2,8 @@
 
 This document tracks the technical implementation, architecture, completed features, and future roadmap for the procedural platforming level generation algorithm in AI-Delver. It is designed to provide full context for engineers and AI agents working on level generation or training curriculum pipelines.
 
+> **New to the algorithm?** Start with the didactic walkthrough: [How Procedural Platforming Works](procedural_platforming_algorithm.md).
+
 ---
 
 ## 1. Architecture Overview
@@ -18,13 +20,15 @@ Physics TOMLs (delver.toml + world.toml)
    ProceduralPlatformingGenerator ◄── procedural_platforming.toml / PhaseConstraints
            │
            ├── SketchGrid (PLATFORM, CLEARANCE, EMPTY)
-           ├── _clearance.py (paint_span_clearance, paint_floor_clearance)
-           ├── _structures.py (try_continue, try_pit, try_floor_height_shift)
-           └── _finalize.py (finalize_sketch_dict, actor anchor placement, pit void preservation)
+           ├── StructurePlacer (grid-owned continue / pit / shift / turn / …)
+           ├── ClearancePainter (grid-owned paint_floor / paint_span)
+           └── SketchFinalizer (finalize_sketch_dict, actor anchors, pit voids)
            │
            ▼
      LevelSketch / JSON level saves (ready for GUI preview & Rust physics runtime)
 ```
+
+**Ownership model:** Anything that mutates a `SketchGrid` lives on an owner-held class (`StructurePlacer`, `ClearancePainter`, `SketchFinalizer`). Pure height/math helpers stay as functions. Per sketch, the generator binds placer/painter to the new grid and passes that ownership into `PathStepper` / `PathComposites`. Legacy `try_*` / `paint_*_clearance` names remain as thin wrappers for tests.
 
 ---
 
@@ -93,8 +97,8 @@ Physics TOMLs (delver.toml + world.toml)
 | :--- | :--- |
 | [`level/level/procedural_platforming.toml`](file:///home/dante/Code/projects/ai-delver/level/level/procedural_platforming.toml) | Centralized TOML configuration file for generation parameters. |
 | [`level/level/sketch/platforming_limits.py`](file:///home/dante/Code/projects/ai-delver/level/level/sketch/platforming_limits.py) | Physics envelope & delta-height max gap computation module. |
-| [`level/level/procedural/platforming_generator.py`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/platforming_generator.py) | Main generator class (`ProceduralPlatformingGenerator`) and step loop. |
-| [`level/level/procedural/_clearance.py`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/_clearance.py) | Vault and corridor clearance painting (`paint_span_clearance`, `paint_floor_clearance`). |
-| [`level/level/procedural/_structures.py`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/_structures.py) | Structure trial functions (`try_continue`, `try_pit`, `try_floating_platform_pit`, `try_floor_height_shift`). |
-| [`level/level/procedural/_finalize.py`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/_finalize.py) | Grid crop, perimeter wall sealing, interior fill, and actor anchoring. |
-| [`level/level/procedural/test_platforming_generator.py`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/test_platforming_generator.py) | Unit test suite. |
+| [`level/level/procedural/platforming_generator/`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/platforming_generator) | Generator package: `ProceduralPlatformingGenerator` facade + `PathSampler` / `PathStepper` / `PathComposites`. |
+| [`level/level/procedural/_clearance/`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/_clearance) | `ClearancePainter` (grid-owned paint) + height helpers / `ClearanceHeightState`. |
+| [`level/level/procedural/_structures/`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/_structures) | `StructurePlacer` (grid-owned continue / pit / shift / …); thin `try_*` aliases for tests. |
+| [`level/level/procedural/_finalize/`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/_finalize) | `SketchFinalizer` / `finalize_sketch_dict` (pits, galleries, actors). |
+| [`level/level/procedural/tests/`](file:///home/dante/Code/projects/ai-delver/level/level/procedural/tests) | Unit test suite (shim: `test_platforming_generator.py`). |

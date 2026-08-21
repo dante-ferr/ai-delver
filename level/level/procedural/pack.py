@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,10 @@ class PackResult:
     path: Path
     seed: int | None
     curriculum: bool
+    generate_ms: float = 0.0
+    import_ms: float = 0.0
+    save_ms: float = 0.0
+    attempts: int = 0
 
 
 def generate_platforming_pack(
@@ -91,6 +96,10 @@ def generate_platforming_pack(
     level_names: list[str] = []
     phase_names: list[str] = []
     max_attempts = max(1, int(proc.get("pack_level_max_attempts", 8)))
+    generate_ms = 0.0
+    import_ms = 0.0
+    save_ms = 0.0
+    attempts = 0
     try:
         for index, (phase_name, phase, _idx) in enumerate(slots, start=1):
             level_name = f"Gen_{group}_{index:02d}_{phase_name}"
@@ -108,9 +117,14 @@ def generate_platforming_pack(
                     cfg=proc,
                 )
                 try:
+                    t0 = time.perf_counter()
                     sketch = gen.generate_sketch(level_name, difficulty=0.5)
+                    generate_ms += (time.perf_counter() - t0) * 1000.0
+                    attempts += 1
                     break
                 except ValueError as exc:
+                    generate_ms += (time.perf_counter() - t0) * 1000.0
+                    attempts += 1
                     last_error = exc
                     continue
             if sketch is None:
@@ -118,9 +132,13 @@ def generate_platforming_pack(
                     f"Failed to generate '{level_name}' after {max_attempts} attempts: "
                     f"{last_error}"
                 ) from last_error
-            level = importer.import_sketch(sketch)
+            t1 = time.perf_counter()
+            level = importer.import_sketch(sketch, format_tiles=False)
+            import_ms += (time.perf_counter() - t1) * 1000.0
             save_path = out_root / level_name / "level.json"
+            t2 = time.perf_counter()
             level.save(custom_path=save_path)
+            save_ms += (time.perf_counter() - t2) * 1000.0
             level_names.append(level_name)
             phase_names.append(phase_name)
     except (LevelSketchError, ValueError):
@@ -138,6 +156,10 @@ def generate_platforming_pack(
         path=out_root,
         seed=seed,
         curriculum=curriculum,
+        generate_ms=generate_ms,
+        import_ms=import_ms,
+        save_ms=save_ms,
+        attempts=attempts,
     )
 
 

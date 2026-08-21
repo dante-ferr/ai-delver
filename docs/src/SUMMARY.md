@@ -23,6 +23,8 @@
 - [Player Curriculum & Forgetting](player/curriculum.md)
   - [Automatic Reviews](player/automatic_reviews.md)
 - [Engineering](engineering/index.md)
+  - [How Procedural Platforming Works](engineering/procedural_platforming_algorithm.md)
+  - [Procedural Platforming Progress](engineering/procedural_platforming_progress.md)
   - [Sprites & Representations](engineering/assets_sprites_representations.md)
   - [Fine-Tuning History](engineering/fine_tuning_history.md)
   - [Stage B: Jump Cleanliness Polish](engineering/jump_polish_stage_b.md)

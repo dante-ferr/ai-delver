@@ -32,4 +32,5 @@
   - [Error Handling](engineering/error_handling.md)
   - [Physics Performance](engineering/physics_performance.md)
   - [Generalist & Emergent Creativity](engineering/generalist_and_creativity_proposal.md)
+  - [Few-Shot Skill Transfer](engineering/few_shot_skill_transfer.md)
   - [Roadmap](engineering/roadmap.md)

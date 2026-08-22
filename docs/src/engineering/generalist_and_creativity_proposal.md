@@ -151,3 +151,5 @@ To make AI Delver feel less like a machine learning benchmark tool and more like
 ## 6. Conclusion
 
 By combining **sensory state affordances**, **Goal Rehearsal Lock**, and a **gamified player coaching loop**, AI Delver turns complex puzzle solving and physics trick discovery into a fast, fun, and reliable experience on standard consumer PC hardware.
+
+**Scope:** Platforming (occupancy vision, run/jump, procedural gyms) is the current work. The 1–3 minute session length above is a product target, not a measured lever/puzzle result. Puzzle affordances, causal event rewards, and few-shot transfer from a handful of coach maps are deferred — see [Few-Shot Skill Transfer](few_shot_skill_transfer.md).

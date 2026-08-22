@@ -15,4 +15,5 @@ Internal architecture notes, chronology, and forward-looking plans.
 | [Error Handling](error_handling.md) | Domain exceptions and WS error propagation |
 | [Physics Performance](physics_performance.md) | Trainer/runtime performance history and benchmarks |
 | [Generalist & Emergent Creativity](generalist_and_creativity_proposal.md) | Forward-looking generalist / creativity notes |
+| [Few-Shot Skill Transfer](few_shot_skill_transfer.md) | Future: generalize a mechanic from a few coach rooms (puzzles, not platforming) |
 | [Roadmap](roadmap.md) | Near-term open items (completed work lives in history / intelligence) |

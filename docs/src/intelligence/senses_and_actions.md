@@ -13,6 +13,8 @@ Defined in `intelligence/src/environments/observation.rs`:
 
 Think of it as a coarse “fog of war” occupancy map: enough geometry to invent gap jumps, not a full-level cheat sheet.
 
+Puzzle tiles (levers, doors, items) staying indistinguishable from rock is **intentional** until platforming is done. Named channels and interact actions are future notes in [Few-Shot Skill Transfer](../engineering/few_shot_skill_transfer.md).
+
 ## Global state (proprioception + goal)
 
 **`GLOBAL_STATE_SIZE = 7`**: compact floats for body/intent cues and relative goal information (see `level_env` when building the observation). This is the “inner ear + compass,” not a second camera.

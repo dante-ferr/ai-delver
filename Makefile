@@ -32,7 +32,7 @@ build-ai-dev: on-run
 run-ai-dev: on-run
 	./run-ai-dev.sh $(ARGS)
 
-build-client-dev:
+build-client-dev: update-submodules
 	cd client && poetry env use 3.13 && poetry install
 
 run-client-dev: on-run

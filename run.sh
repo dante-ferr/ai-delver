@@ -36,18 +36,64 @@ if [ ! -f pytiling-lib/pyproject.toml ] || [ ! -f pyglet-dragonbones-lib/pyproje
 fi
 
 # --- Client environment (client/.venv) --------------------------------------
+# The GUI needs a Python whose Tk was built with Xft (anti-aliased TrueType
+# fonts). uv's managed "python-build-standalone" builds ship a Tk without Xft:
+# Tk then only sees the X11 core "fixed" bitmap font, so the UI renders with a
+# tiny pixel font and jagged widget borders. Prefer a system/pyenv Python and
+# only fall back to uv's managed one (with a warning).
+tk_has_xft() {
+  # Exit 0 if "$1" has a Tk that can see fontconfig families; 2 if unknown (no display).
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 2
+  "$1" - <<'PY' >/dev/null 2>&1
+import sys, tkinter, tkinter.font
+root = tkinter.Tk(); root.withdraw()
+fams = set(tkinter.font.families(root)); root.destroy()
+sys.exit(0 if fams - {"fixed"} else 1)
+PY
+}
+
+pick_python() {
+  local cand
+  for cand in "python$PYTHON_VERSION" \
+              "$HOME/.pyenv/versions/$PYTHON_VERSION"*/bin/python \
+              "$( (command -v uv >/dev/null && uv python find --python-preference only-system "$PYTHON_VERSION") 2>/dev/null)"; do
+    [ -n "$cand" ] || continue
+    cand="$(command -v "$cand" 2>/dev/null || true)"
+    [ -n "$cand" ] && [ -x "$cand" ] || continue
+    "$cand" -c "import tkinter" >/dev/null 2>&1 || continue
+    if tk_has_xft "$cand"; then echo "$cand"; return 0; fi
+  done
+  return 1
+}
+
+if [ -x client/.venv/bin/python ]; then
+  xft_status=0; tk_has_xft client/.venv/bin/python || xft_status=$?
+  if [ "$xft_status" -eq 1 ] && pick_python >/dev/null; then
+    echo "⚠️  client/.venv uses a Python whose Tk has no Xft font support (bitmap fonts). Recreating it..."
+    rm -rf client/.venv
+  fi
+fi
+
 if [ ! -x client/.venv/bin/python ]; then
   echo "📦 Installing client dependencies into client/.venv ..."
   if command -v uv >/dev/null; then
-    uv python install "$PYTHON_VERSION"
-    PY="$(uv python find "$PYTHON_VERSION")"
     POETRY=(uvx poetry)
   elif command -v poetry >/dev/null; then
-    PY="python$PYTHON_VERSION"
     POETRY=(poetry)
   else
     die "uv (https://docs.astral.sh/uv/) or Poetry is required to set up the client."
   fi
+  if ! PY="$(pick_python)"; then
+    if command -v uv >/dev/null; then
+      echo "⚠️  No system Python $PYTHON_VERSION with Xft-enabled Tk found; using uv's managed Python."
+      echo "   The UI may render with bitmap fonts. Install python$PYTHON_VERSION + tk (e.g. 'pacman -S python tk', 'apt install python3.13-tk') or pyenv for proper fonts."
+      uv python install "$PYTHON_VERSION"
+      PY="$(uv python find "$PYTHON_VERSION")"
+    else
+      PY="python$PYTHON_VERSION"
+    fi
+  fi
+  echo "🐍 Using $PY"
   (
     cd client
     export POETRY_VIRTUALENVS_IN_PROJECT=true

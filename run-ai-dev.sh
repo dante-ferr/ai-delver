@@ -13,6 +13,12 @@ SWAP_LIMIT="16G"
 # Default: long-lived training server. Override for one-shot jobs, e.g.
 # --train-args='train --levels "Ai Test #1" --cycles 1 --episodes-per-cycle 24 --agent ppo_delver'
 TRAIN_ARGS='serve --host 0.0.0.0 --port 8001'
+# GPU mode: auto (NVIDIA detected via lspci), cpu, or gpu. Env AI_GPU overrides.
+GPU_MODE="${AI_GPU:-auto}"
+# Seconds to wait for GET /init in --detach mode (first run compiles Rust).
+HEALTH_TIMEOUT="${AI_HEALTH_TIMEOUT:-180}"
+CONTAINER_NAME="${AI_CONTAINER_NAME:-ai-delver-intelligence}"
+export AI_CONTAINER_NAME="${CONTAINER_NAME}"
 
 # Argument Parsing
 for arg in "$@"; do
@@ -24,6 +30,14 @@ for arg in "$@"; do
     --detach|--detached)
       # Background mode (agent/CI). Health-checks /init then exits the script.
       DETACH_FLAG="-d"
+      shift
+      ;;
+    --cpu)
+      GPU_MODE="cpu"
+      shift
+      ;;
+    --gpu)
+      GPU_MODE="gpu"
       shift
       ;;
     --attach)
@@ -63,7 +77,14 @@ export TRAIN_ARGS
 
 # GPU Detection: prefer a CUDA-capable base when available. CPU Rust images are
 # used otherwise; CUDA libtorch wiring can be refined later.
-if lspci | grep -iq 'vga.*nvidia'; then
+if [ "$GPU_MODE" = "auto" ]; then
+  if command -v lspci >/dev/null 2>&1 && lspci | grep -iq 'vga.*nvidia'; then
+    GPU_MODE="gpu"
+  else
+    GPU_MODE="cpu"
+  fi
+fi
+if [ "$GPU_MODE" = "gpu" ]; then
   echo "✅ NVIDIA GPU detected. Using NVIDIA override (host GPU visible)."
   export BASE_IMAGE_VAR="rust:1.88-bookworm"
   export TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu126}"
@@ -98,6 +119,8 @@ echo "   - Train Args: ${TRAIN_ARGS}"
 echo "🔧 Ensuring host log and data directories exist..."
 mkdir -p "${SCRIPT_DIR}/intelligence/logs"
 mkdir -p "${SCRIPT_DIR}/intelligence/data"
+# Create bind-mount sources as the host user (Docker would create them as root).
+mkdir -p "${SCRIPT_DIR}/client/data/level_saves"
 
 # Execution
 echo "📖 Using base image: ${BASE_IMAGE_VAR}"
@@ -113,14 +136,15 @@ echo "🚀 docker compose up ${DETACH_FLAG:-(attached)} ${BUILD_FLAG}"
 docker compose --project-directory ${SCRIPT_DIR} ${COMPOSE_FILES} up ${DETACH_FLAG} ${BUILD_FLAG} --remove-orphans
 if [ -n "${DETACH_FLAG}" ]; then
   echo "🩺 Waiting for training server on :8001 ..."
-  for i in $(seq 1 90); do
+  deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
     if curl -sf "http://localhost:8001/init" >/dev/null 2>&1; then
       echo "✅ Intelligence server healthy (GET /init)."
       docker compose --project-directory ${SCRIPT_DIR} ${COMPOSE_FILES} ps
       exit 0
     fi
     # Fail fast if the container died (e.g. OOM / compile error).
-    status="$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}:{{.State.OOMKilled}}' ai-delver-intelligence 2>/dev/null || echo missing)"
+    status="$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}:{{.State.OOMKilled}}' "${CONTAINER_NAME}" 2>/dev/null || echo missing)"
     case "$status" in
       running:* ) ;;
       missing)

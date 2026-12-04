@@ -1,7 +1,7 @@
 services:
   ai-delver-intelligence:
-    image: ai-delver-intelligence:dev
-    container_name: ai-delver-intelligence
+    image: ${AI_IMAGE:-ai-delver-intelligence:dev}
+    container_name: ${AI_CONTAINER_NAME:-ai-delver-intelligence}
     build:
       context: .
       dockerfile: intelligence/docker/Dockerfile

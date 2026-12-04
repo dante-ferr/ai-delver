@@ -6,6 +6,37 @@
 
 This repo encapsulates all of its internal dependencies, serving as a development environment. So the purpose of working with it is to be able to change the codes of any of those dependencies, with those changes affecting the entire project's behavior in real time. Therefore, you must expect the tutorial sections below to work on a development standpoint, while the production environment should be set up separately on the client and intelligence projects (but this is not available yet. The production environment will only be available after the first beta version of Ai Delver).
 
+## Quick start
+
+```bash
+git clone --recurse-submodules https://github.com/dante-ferr/ai-delver.git
+cd ai-delver
+make run        # or: ./run.sh
+```
+
+`make run` initializes missing submodules, installs the client into `client/.venv` (Python 3.13 via uv),
+builds the runtime Rust extension, starts the intelligence backend in a detached Docker container,
+waits until `GET http://localhost:8001/init` answers, and then opens the client GUI.
+Closing the client (or Ctrl+C) stops and removes the backend container.
+The first run is slow: it builds the Docker image and compiles the Rust trainer.
+
+**Requirements:** Linux with a display, Docker + Docker Compose plugin, [uv](https://docs.astral.sh/uv/)
+(or Poetry + Python 3.13), [Rust/cargo](https://rustup.rs), git, curl. A GPU is optional; the backend runs on CPU by default.
+
+**Defaults and overrides** (environment variables or `make` variables):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AI_ARGS` | `--batch-size=16 --memory=8G --swap=10G --shm=2g` | Backend resources (laptop with ~16 GB RAM) |
+| `AI_GPU` | `cpu` | `gpu` (needs NVIDIA Container Toolkit) or `auto` |
+| `AI_HEALTH_TIMEOUT` | `1800` | Seconds to wait for the backend |
+| `CLIENT_ENTRY` | `editor` | `editor`, `game` or `ai` |
+| `KEEP_BACKEND` | `0` | `1` leaves the backend running after the client exits |
+
+Example: `make run AI_GPU=auto AI_ARGS="--batch-size=24 --memory=13G --swap=16G --shm=4g"`
+
+**Stopping:** close the client window or press Ctrl+C. If a backend was left running, `make stop`.
+
 ## Features
 
 - 🧠 **AI Integration**: Reinforcement learning support for training agents to solve complex spatial challenges.
@@ -34,10 +65,11 @@ This repo encapsulates all of its internal dependencies, serving as a developmen
 - docker-compose
 - docker buildx
 
-## Setup (Local)
+## Development (two terminals)
 
 - Git clone Ai Delver (this repo) with its submodules: `git clone --recurse-submodules -j8 https://github.com/dante-ferr/ai-delver.git`
-- Run `make run-ai-dev`
+- Run `make build-client-dev` once to install the client.
+- Run `make run-ai-dev` (backend in the foreground; add `ARGS="--cpu"` or `ARGS="--gpu"` to force a mode)
 - Run `make run-client-dev` (on another terminal).
 
 ## Commands

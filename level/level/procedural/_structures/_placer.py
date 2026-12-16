@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from level.procedural._clearance import ClearancePainter
-from level.procedural._sketch_grid import SketchGrid
+from level.procedural._sketch_grid import CellKind, SketchGrid
 from level.sketch.platforming_limits import PlatformingLimits, compute_platforming_limits
 
 from ._types import FloorSeg, PathHead
@@ -62,9 +62,15 @@ class StructurePlacer:
         """True if every cell in ``[x0, x1)`` at ``floor_y`` may become a platform."""
         if x1 <= x0:
             return False
+        min_sep = max(2, int(self.limits.delver_height_tiles) + 1)
         for x in range(x0, x1):
             if self.grid.is_blocked_for_platform(x, floor_y):
                 return False
+            for (px, py), kind in self.grid._cells.items():
+                if px != x or kind is not CellKind.PLATFORM or py == floor_y:
+                    continue
+                if abs(py - floor_y) < min_sep:
+                    return False
         return True
 
     def paint_floor_run(
@@ -155,6 +161,8 @@ class StructurePlacer:
         higher_y = min(takeoff_y, landing_y)
         min_pit_depth = self.min_pit_depth
         for x in range(gap_x0, gap_x1):
+            if self.grid.column_has_platform(x):
+                return None
             for y in range(higher_y, higher_y + min_pit_depth + 1):
                 if self.grid.is_platform(x, y):
                     return None
@@ -247,6 +255,8 @@ class StructurePlacer:
 
         for x0, x1 in hop_spans:
             for x in range(x0, x1):
+                if self.grid.column_has_platform(x):
+                    return None
                 for y in range(takeoff_y, takeoff_y + min_pit_depth + 1):
                     if self.grid.is_platform(x, y):
                         return None
@@ -361,6 +371,8 @@ class StructurePlacer:
 
         min_pit_depth = self.min_pit_depth
         for x in range(gap_x0, gap_x1):
+            if self.grid.column_has_platform(x):
+                return None
             for y in range(takeoff_y, takeoff_y + min_pit_depth + 1):
                 if self.grid.is_platform(x, y):
                     return None
@@ -420,8 +432,14 @@ class StructurePlacer:
         clearance_h: int,
         span_clearance_h: int,
         span_edge_overlap: int = 2,
+        walk_off: bool = False,
     ) -> PathHead | None:
-        """Contiguous floor height change (no gap)."""
+        """Contiguous floor height change (no pit gap).
+
+        Compact climbs/drops keep a short face (delay ledges, ordinary shifts).
+        Story-change switchback drops pass ``walk_off=True`` so the origin
+        doorway is open air instead of a pillar.
+        """
         _ = span_clearance_h
         if length < 1 or delta_h == 0:
             return None
@@ -446,13 +464,117 @@ class StructurePlacer:
         if not self.can_place_floor_run(x0=x0, x1=x1, floor_y=landing_y):
             return None
 
-        lo_y, hi_y = sorted((takeoff_y, landing_y))
-        for y in range(lo_y, hi_y + 1):
-            if self.grid.is_blocked_for_platform(face_x, y):
-                return None
-            if not self.grid.paint_platform(face_x, y):
+        if not walk_off:
+            lo_y, hi_y = sorted((takeoff_y, landing_y))
+            for y in range(lo_y, hi_y + 1):
+                if self.grid.is_blocked_for_platform(face_x, y):
+                    return None
+                if not self.grid.paint_platform(face_x, y):
+                    return None
+
+        for x in range(x0, x1):
+            if not self.grid.paint_platform(x, landing_y):
                 return None
 
+        self.clearance.paint_span(
+            takeoff_x0=takeoff_span_x0,
+            takeoff_x1=takeoff_span_x1,
+            takeoff_y=takeoff_y,
+            land_x0=x0,
+            land_x1=x1,
+            land_y=landing_y,
+            height=clearance_h,
+            floor_clearance_h=clearance_h,
+            landing_edge_overlap=overlap,
+            requires_jump=False,
+            walk_off=walk_off,
+        )
+        self.clearance.paint_floor(
+            x0=takeoff_span_x0,
+            x1=takeoff_span_x1,
+            floor_y=takeoff_y,
+            height=max(head.clearance_h, clearance_h),
+        )
+        seg = FloorSeg(x0, x1, landing_y)
+        return PathHead(
+            head.direction,
+            seg,
+            prev_floor_y=takeoff_y,
+            clearance_h=clearance_h,
+        )
+
+    @staticmethod
+    def turn_margin(head: PathHead) -> int:
+        """Tiles of vertical separation needed to reverse past the previous floor."""
+        return max(1, int(head.clearance_h) + 1)
+
+    @staticmethod
+    def turn(head: PathHead) -> PathHead | None:
+        """Reverse travel when the current floor sits fully above or below the previous."""
+        if head.prev_floor_y is None:
+            return None
+        sep = abs(head.floor_y - head.prev_floor_y)
+        if sep < StructurePlacer.turn_margin(head):
+            return None
+        return PathHead(
+            -head.direction,
+            head.segment,
+            head.prev_floor_y,
+            clearance_h=head.clearance_h,
+        )
+
+    @staticmethod
+    def can_turn(head: PathHead) -> bool:
+        return StructurePlacer.turn(head) is not None
+
+    def _paint_climb_stairs(
+        self,
+        head: PathHead,
+        *,
+        rise: int,
+        cap: int,
+        clearance_h: int,
+        span_clearance_h: int,
+        span_edge_overlap: int,
+        tread_w: int = 2,
+    ) -> PathHead | None:
+        """Forward treads (1 tile of rise each) then a cap landing."""
+        _ = span_clearance_h
+        if rise < 1 or cap < 1:
+            return None
+        takeoff_y = head.floor_y
+        landing_y = takeoff_y - rise
+        tip = head.tip_x
+        step = 1 if head.direction > 0 else -1
+        tread_w = max(1, int(tread_w))
+        cursor = tip
+        overlap = max(1, min(head.segment.width, cap, int(span_edge_overlap)))
+        if head.direction > 0:
+            takeoff_span_x0 = max(head.segment.x0, head.segment.x1 - overlap)
+            takeoff_span_x1 = head.segment.x1
+        else:
+            takeoff_span_x0 = head.segment.x0
+            takeoff_span_x1 = min(head.segment.x1, head.segment.x0 + overlap)
+
+        for i in range(1, rise):
+            ty = takeoff_y - i
+            if step > 0:
+                x0, x1 = cursor, cursor + tread_w
+            else:
+                x0, x1 = cursor - tread_w + 1, cursor + 1
+            if not self.can_place_floor_run(x0=x0, x1=x1, floor_y=ty):
+                return None
+            for x in range(x0, x1):
+                if not self.grid.paint_platform(x, ty):
+                    return None
+            cursor = x1 if step > 0 else x0 - 1
+
+        if step > 0:
+            x0, x1 = cursor, cursor + cap
+        else:
+            x0, x1 = cursor - cap + 1, cursor + 1
+        if not self.can_place_floor_run(x0=x0, x1=x1, floor_y=landing_y):
+            return None
         for x in range(x0, x1):
             if not self.grid.paint_platform(x, landing_y):
                 return None
@@ -475,62 +597,94 @@ class StructurePlacer:
             floor_y=takeoff_y,
             height=max(head.clearance_h, clearance_h),
         )
-        seg = FloorSeg(x0, x1, landing_y)
         return PathHead(
             head.direction,
-            seg,
+            FloorSeg(x0, x1, landing_y),
             prev_floor_y=takeoff_y,
             clearance_h=clearance_h,
         )
-
-    @staticmethod
-    def turn(head: PathHead) -> PathHead | None:
-        """Reverse travel direction when the current floor is higher than the previous."""
-        if head.prev_floor_y is None:
-            return None
-        if head.floor_y >= head.prev_floor_y:
-            return None
-        return PathHead(
-            -head.direction,
-            head.segment,
-            head.prev_floor_y,
-            clearance_h=head.clearance_h,
-        )
-
-    @staticmethod
-    def can_turn(head: PathHead) -> bool:
-        return StructurePlacer.turn(head) is not None
 
     def switchback(
         self,
         head: PathHead,
         *,
-        climb_delta: int,
+        climb_delta: int | None = None,
+        total_delta: int | None = None,
+        max_step: int | None = None,
         length: int,
         continue_length: int,
         clearance_h: int,
         span_clearance_h: int,
         span_edge_overlap: int = 1,
+        stair_tread_width: int = 2,
     ) -> PathHead | None:
-        """Climb, reverse direction, then extend the opposite way."""
-        if climb_delta < 1:
+        """Shift far enough to clear the previous floor, reverse, then extend.
+
+        Climbs use 1-tile-high forward stairs; drops are a walk-off. If the
+        return continue cannot be painted, the whole junction is rolled back.
+        """
+        if total_delta is None:
+            if climb_delta is None or climb_delta == 0:
+                return None
+            total_delta = int(climb_delta)
+        if total_delta == 0:
             return None
-        climbed = self.floor_height_shift(
-            head,
-            delta_h=climb_delta,
-            length=length,
-            clearance_h=clearance_h,
-            span_clearance_h=span_clearance_h,
-            span_edge_overlap=span_edge_overlap,
+        sign = 1 if total_delta > 0 else -1
+        origin_y = head.floor_y
+        origin_clearance = head.clearance_h
+        needed = origin_clearance + 1
+        _ = max_step  # API compat; the rise/drop is one story change, not stacked landings.
+        cap = max(3, int(length))
+        snap = self.grid.snapshot()
+        if sign > 0:
+            shifted = self._paint_climb_stairs(
+                head,
+                rise=needed,
+                cap=cap,
+                clearance_h=clearance_h,
+                span_clearance_h=span_clearance_h,
+                span_edge_overlap=span_edge_overlap,
+                tread_w=max(1, int(stair_tread_width)),
+            )
+        else:
+            shifted = self.floor_height_shift(
+                head,
+                delta_h=-needed,
+                length=cap,
+                clearance_h=clearance_h,
+                span_clearance_h=span_clearance_h,
+                span_edge_overlap=span_edge_overlap,
+                walk_off=True,
+            )
+        if shifted is None:
+            self.grid.restore(snap)
+            return None
+        if head.direction > 0:
+            junction = FloorSeg(head.tip_x, shifted.segment.x1, shifted.floor_y)
+        else:
+            junction = FloorSeg(shifted.segment.x0, head.tip_x + 1, shifted.floor_y)
+        ready = PathHead(
+            head.direction,
+            junction,
+            prev_floor_y=origin_y,
+            clearance_h=origin_clearance,
         )
-        if climbed is None:
-            return None
-        turned = self.turn(climbed)
+        turned = self.turn(ready)
         if turned is None:
-            return climbed
+            self.grid.restore(snap)
+            return None
+        turned = PathHead(
+            turned.direction,
+            turned.segment,
+            turned.prev_floor_y,
+            clearance_h=clearance_h,
+        )
         extended = self.continue_run(
             turned,
             length=max(1, continue_length),
             clearance_h=clearance_h,
         )
-        return extended if extended is not None else turned
+        if extended is None:
+            self.grid.restore(snap)
+            return None
+        return extended

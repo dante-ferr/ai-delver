@@ -253,6 +253,9 @@ class ProceduralPlatformingGenerator:
     def _sample_delta_h(self) -> int:
         return self._sampler.sample_delta_h()
 
+    def _sample_shift_delta_h(self) -> int:
+        return self._sampler.sample_shift_delta_h()
+
     def _sample_gap(self, delta_h: int) -> int | None:
         return self._sampler.sample_gap(delta_h)
 

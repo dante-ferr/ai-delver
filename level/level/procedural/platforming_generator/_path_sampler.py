@@ -56,6 +56,32 @@ class PathSampler:
             return 0
         return self._g.rng.choice(candidates)
 
+    def sample_shift_delta_h(self) -> int:
+        """Non-zero floor-height-shift delta with a larger minimum magnitude."""
+        phase = self._g.phase
+        if phase.force_delta_h is not None:
+            forced = int(phase.force_delta_h)
+            return forced if forced != 0 else 0
+        rise = self._g.rise_budget()
+        fall = self._g.fall_budget()
+        lo = -fall
+        hi = rise
+        if phase.prefer_positive_delta:
+            lo = max(lo, 1)
+        if phase.prefer_negative_delta:
+            hi = min(hi, -1)
+        if lo > hi:
+            return 0
+        min_mag = max(1, int(self._g.cfg.get("min_shift_delta_tiles", 2)))
+        candidates = [d for d in range(lo, hi + 1) if abs(d) >= min_mag]
+        if phase.prefer_positive_delta:
+            candidates = [d for d in candidates if d > 0] or candidates
+        if phase.prefer_negative_delta:
+            candidates = [d for d in candidates if d < 0] or candidates
+        if not candidates:
+            return 0
+        return self._g.rng.choice(candidates)
+
     def sample_gap(self, delta_h: int) -> int | None:
         max_gap = self._g.max_gap_for_delta(delta_h)
         min_gap = int(self._g.cfg.MIN_GAP_TILES)

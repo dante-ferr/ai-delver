@@ -49,10 +49,18 @@ def carve_pit_shafts(
             continue
 
         for x in span:
-            for y in range(higher_y + 1, spike_row):
+            stop_y = spike_row
+            for y in range(higher_y + 1, spike_row + 1):
+                pos = (x, y)
+                if pos in platforms and (x, y - 1) not in platforms:
+                    stop_y = y
+                    break
+            for y in range(higher_y + 1, stop_y):
                 pos = (x, y)
                 platforms.discard(pos)
                 playable_air.add(pos)
+            if stop_y < spike_row:
+                continue
             spike = (x, spike_row)
             platforms.discard(spike)
             playable_air.discard(spike)

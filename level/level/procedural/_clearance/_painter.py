@@ -70,6 +70,7 @@ class ClearancePainter:
         floor_clearance_h: int | None = None,
         landing_edge_overlap: int = 1,
         requires_jump: bool = True,
+        walk_off: bool = False,
     ) -> int:
         """Paint jump / corridor clearance anchored to the **takeoff** floor.
 
@@ -92,8 +93,13 @@ class ClearancePainter:
 
         if not requires_jump or height < 1:
             higher_y = min(takeoff_y, land_y)
-            ceiling = higher_y - ambient
-            takeoff_h = max(
+            is_climb = land_y < takeoff_y
+            # Climbs keep takeoff at ambient height. Extra-tall takeoff air would
+            # occupy the row a second-story return floor needs over the old run.
+            ceiling = (
+                takeoff_y - ambient if is_climb else higher_y - ambient
+            )
+            takeoff_h = ambient if is_climb else max(
                 ambient,
                 clearance_height_above_floor(
                     floor_y=takeoff_y, ceiling_y=ceiling
@@ -106,7 +112,10 @@ class ClearancePainter:
                 height=takeoff_h,
             )
             drop_depth = max(0, land_y - takeoff_y)
-            effective_landing_overlap = max(landing_edge_overlap, drop_depth)
+            if walk_off:
+                effective_landing_overlap = max(1, landing_edge_overlap)
+            else:
+                effective_landing_overlap = max(landing_edge_overlap, drop_depth)
             lip0, lip1 = _landing_edge_band(
                 takeoff_x0=takeoff_x0,
                 takeoff_x1=takeoff_x1,
@@ -116,9 +125,9 @@ class ClearancePainter:
             )
             if takeoff_x1 <= land_x0:
                 chasm_x0 = takeoff_x1
-                chasm_x1 = max(land_x1, land_x0 + effective_landing_overlap)
+                chasm_x1 = min(land_x1, land_x0 + effective_landing_overlap)
             else:
-                chasm_x0 = min(land_x0, land_x1 - effective_landing_overlap)
+                chasm_x0 = max(land_x0, land_x1 - effective_landing_overlap)
                 chasm_x1 = takeoff_x0
 
             for x in range(chasm_x0, chasm_x1):

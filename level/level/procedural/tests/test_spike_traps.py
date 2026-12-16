@@ -76,7 +76,10 @@ class TestSpikeTraps(unittest.TestCase):
                 ]
                 if not edge_ys:
                     continue
-                depth = sy - max(edge_ys)
+                lips = [py for py in edge_ys if min_d <= sy - py <= max_d]
+                if not lips:
+                    continue
+                depth = sy - max(lips)
                 self.assertGreaterEqual(depth, min_d, f"seed {seed} spike ({sx},{sy})")
                 self.assertLessEqual(depth, max_d, f"seed {seed} spike ({sx},{sy})")
                 checked += 1

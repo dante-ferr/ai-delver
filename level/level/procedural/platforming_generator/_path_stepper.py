@@ -49,16 +49,30 @@ class PathStepper:
         if not phase.allow_floor_height_shifts:
             shift = 0.0
 
-        turn = float(self._g.cfg.TURN_WEIGHT)
+        turn = (
+            float(phase.turn_weight)
+            if phase.turn_weight is not None
+            else float(self._g.cfg.TURN_WEIGHT)
+        )
         if not StructurePlacer.can_turn(head):
             turn = 0.0
         elif head.prev_floor_y is not None and head.floor_y < head.prev_floor_y:
             turn *= float(self._g.cfg.POST_CLIMB_TURN_BOOST)
 
-        switchback = float(self._g.cfg.SWITCHBACK_WEIGHT)
-        if self._g.rise_budget() < 1:
+        switchback = (
+            float(phase.switchback_weight)
+            if phase.switchback_weight is not None
+            else float(self._g.cfg.SWITCHBACK_WEIGHT)
+        )
+        if not phase.allow_floor_height_shifts:
             switchback = 0.0
-        if not phase.allow_pits and not phase.allow_floor_height_shifts:
+        climb_ok = self._g.rise_budget() >= 1
+        drop_ok = self._g.fall_budget() >= 1
+        if phase.prefer_positive_delta:
+            drop_ok = False
+        if phase.prefer_negative_delta:
+            climb_ok = False
+        if not climb_ok and not drop_ok:
             switchback = 0.0
 
         return {
@@ -123,10 +137,10 @@ class PathStepper:
         if kind == "shift":
             if not self._g.phase.allow_floor_height_shifts:
                 return None
-            delta_h = self._g._sampler.sample_delta_h()
+            delta_h = self._g._sampler.sample_shift_delta_h()
             if delta_h == 0:
                 for _ in range(6):
-                    delta_h = self._g._sampler.sample_delta_h()
+                    delta_h = self._g._sampler.sample_shift_delta_h()
                     if delta_h != 0:
                         break
                 if delta_h == 0:
@@ -143,43 +157,45 @@ class PathStepper:
             turned = StructurePlacer.turn(head)
             if turned is None:
                 return None
-            extended = placer.continue_run(
+            return placer.continue_run(
                 turned,
                 length=self._g._sampler.sample_continue_length(),
                 clearance_h=next_h,
             )
-            if extended is not None:
-                return extended
-            gap = self._g._sampler.sample_gap(0)
-            if gap is None:
-                return turned
-            pitted = placer.pit(
-                turned,
-                gap=gap,
-                delta_h=0,
-                landing_width=self._g._sampler.sample_width(),
-                clearance_h=next_h,
-                span_clearance_h=span_h,
-                span_edge_overlap=overlap,
-            )
-            return pitted if pitted is not None else turned
         if kind == "switchback":
-            if self._g.rise_budget() < 1:
+            if not self._g.phase.allow_floor_height_shifts:
                 return None
-            if (
-                not self._g.phase.allow_pits
-                and not self._g.phase.allow_floor_height_shifts
-            ):
+            climb_ok = self._g.rise_budget() >= 1
+            drop_ok = self._g.fall_budget() >= 1
+            if self._g.phase.prefer_positive_delta:
+                drop_ok = False
+            if self._g.phase.prefer_negative_delta:
+                climb_ok = False
+            if not climb_ok and not drop_ok:
                 return None
-            climb = max(1, self._g.rng.randint(1, max(1, self._g.rise_budget())))
+            if climb_ok and drop_ok:
+                go_up = self._g.rng.random() < 0.5
+            else:
+                go_up = climb_ok
+            max_step = (
+                self._g.rise_budget() if go_up else self._g.fall_budget()
+            )
+            if max_step < 1:
+                return None
+            need = max(1, head.clearance_h + 1)
+            total = need if go_up else -need
             return placer.switchback(
                 head,
-                climb_delta=climb,
+                total_delta=total,
+                max_step=max_step,
                 length=self._g._sampler.sample_width(),
                 continue_length=self._g._sampler.sample_continue_length(),
                 clearance_h=next_h,
                 span_clearance_h=span_h,
                 span_edge_overlap=overlap,
+                stair_tread_width=max(
+                    1, int(self._g.cfg.get("switchback_stair_tread_width", 2))
+                ),
             )
         return None
 
@@ -229,11 +245,19 @@ class PathStepper:
                     if ledged is not None:
                         return ledged
                 if (
-                    pick in ("pit", "shift", "switchback")
+                    pick == "shift"
                     and StructurePlacer.can_turn(result)
-                    and float(self._g.cfg.POST_CLIMB_TURN_ODDS) > 0.0
                 ):
-                    if self._g.rng.random() < float(self._g.cfg.POST_CLIMB_TURN_ODDS):
+                    is_climb = (
+                        result.prev_floor_y is not None
+                        and result.floor_y < result.prev_floor_y
+                    )
+                    odds = float(
+                        self._g.cfg.POST_CLIMB_TURN_ODDS
+                        if is_climb
+                        else self._g.cfg.get("post_drop_turn_odds", 0.0)
+                    )
+                    if odds > 0.0 and self._g.rng.random() < odds:
                         turned = StructurePlacer.turn(result)
                         if turned is not None:
                             next_h = clearance.sample_next(self._g.rng)
@@ -244,7 +268,6 @@ class PathStepper:
                             )
                             if extended is not None:
                                 return extended
-                            return turned
                 return result
             active[pick] *= 0.25
             if active[pick] < 0.05:

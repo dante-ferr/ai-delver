@@ -95,6 +95,8 @@ def _phase_from_dict(entry: dict[str, Any]) -> PhaseConstraints:
         continue_weight=_opt_float("continue_weight"),
         pit_weight=_opt_float("pit_weight"),
         floor_height_shift_weight=_opt_float("floor_height_shift_weight"),
+        turn_weight=_opt_float("turn_weight"),
+        switchback_weight=_opt_float("switchback_weight"),
     )
     # flat_run sets max_gap_tiles=0 meaning no pits — already handled via allow_pits.
     if phase.name == "flat_run":

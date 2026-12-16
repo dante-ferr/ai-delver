@@ -27,3 +27,5 @@ class PhaseConstraints:
     continue_weight: float | None = None
     pit_weight: float | None = None
     floor_height_shift_weight: float | None = None
+    turn_weight: float | None = None
+    switchback_weight: float | None = None

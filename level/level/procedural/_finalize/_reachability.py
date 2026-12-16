@@ -16,31 +16,45 @@ def seal_unreachable_air(
     delver_anchor: tuple[int, int],
     delver_size: tuple[int, int],
 ) -> None:
-    start_cell = (delver_anchor[0], delver_anchor[1])
-    queue: deque[tuple[int, int]] = deque()
-    if start_cell in playable_air:
-        queue.append(start_cell)
-    else:
-        for dh in range(1, delver_size[1] + 1):
-            cell = (delver_anchor[0], delver_anchor[1] - dh)
-            if cell in playable_air:
-                queue.append(cell)
-                break
+    """Fill painted air that is not part of a path corridor or pit shaft.
 
-    visited = set(queue)
-    reachable_air: set[tuple[int, int]] = set()
+    Every air column above a path floor is kept (second-story / basement runs
+    included). Air 4-connected to those corridors is kept (jump vaults, pits).
+    Isolated pockets become rock.
+    """
+    _ = delver_size
+    protected: set[tuple[int, int]] = set()
+    for px, py in platforms:
+        for y in range(py - 1, 0, -1):
+            if not (0 < y < height - 1):
+                break
+            if (px, y) in platforms:
+                break
+            if (px, y) in playable_air:
+                protected.add((px, y))
+
+    queue: deque[tuple[int, int]] = deque()
+    visited: set[tuple[int, int]] = set()
+    for cell in protected:
+        visited.add(cell)
+        queue.append(cell)
+    start_cell = (delver_anchor[0], delver_anchor[1])
+    if start_cell in playable_air and start_cell not in visited:
+        visited.add(start_cell)
+        queue.append(start_cell)
+
     while queue:
         cx, cy = queue.popleft()
-        reachable_air.add((cx, cy))
         for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             nx, ny = cx + dx, cy + dy
-            if 0 < nx < width - 1 and 0 < ny < height - 1:
-                ncell = (nx, ny)
-                if ncell in playable_air and ncell not in platforms and ncell not in visited:
-                    visited.add(ncell)
-                    queue.append(ncell)
+            if not (0 < nx < width - 1 and 0 < ny < height - 1):
+                continue
+            ncell = (nx, ny)
+            if ncell in playable_air and ncell not in platforms and ncell not in visited:
+                visited.add(ncell)
+                queue.append(ncell)
 
-    for pos in playable_air - reachable_air:
+    for pos in playable_air - visited:
         platforms.add(pos)
 
 

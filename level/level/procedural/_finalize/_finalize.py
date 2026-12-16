@@ -152,6 +152,24 @@ class SketchFinalizer:
             rng=self.rng,
         )
 
+        start_local = _seg_to_local(self.start_seg, to_local)
+        end_local = _seg_to_local(self.end_seg, to_local)
+        travel = self.travel_direction
+
+        # Path-only reachability (before exterior fill). Seed from spawn standing
+        # air so second-story / basement corridors stay open.
+        spawn_anchor = (start_local.x0, start_local.y - 1)
+        if travel < 0:
+            spawn_anchor = (max(start_local.x0, start_local.x1 - 1), start_local.y - 1)
+        seal_unreachable_air(
+            platforms=platforms,
+            playable_air=playable_air,
+            width=width,
+            height=height,
+            delver_anchor=spawn_anchor,
+            delver_size=delver_size,
+        )
+
         for y in range(1, height - 1):
             for x in range(1, width - 1):
                 pos = (x, y)
@@ -165,10 +183,6 @@ class SketchFinalizer:
         for y in range(height):
             platforms.add((0, y))
             platforms.add((width - 1, y))
-
-        start_local = _seg_to_local(self.start_seg, to_local)
-        end_local = _seg_to_local(self.end_seg, to_local)
-        travel = self.travel_direction
 
         delver_anchor = _pick_anchor(
             start_local,
@@ -186,15 +200,6 @@ class SketchFinalizer:
             height,
             prefer_end=travel > 0,
             forbidden=_footprint(delver_anchor, delver_size),
-        )
-
-        seal_unreachable_air(
-            platforms=platforms,
-            playable_air=playable_air,
-            width=width,
-            height=height,
-            delver_anchor=delver_anchor,
-            delver_size=delver_size,
         )
 
         for anchor, size in ((delver_anchor, delver_size), (goal_anchor, goal_size)):

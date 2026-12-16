@@ -122,6 +122,11 @@ class TestClearanceGenerator(unittest.TestCase):
         self.assertFalse(floated.allow_floor_height_shifts)
         mixed = next(p for p in phases if p.name == "mixed")
         self.assertTrue(mixed.allow_floating_platform_pits)
+        self.assertGreater(float(mixed.switchback_weight or 0.0), 0.0)
+        rises = next(p for p in phases if p.name == "rises")
+        self.assertGreater(float(rises.switchback_weight or 0.0), 0.0)
+        falls = next(p for p in phases if p.name == "falls")
+        self.assertGreater(float(falls.switchback_weight or 0.0), 0.0)
         early = next(p for p in phases if p.name == "flat_run")
         self.assertFalse(early.allow_short_jump_ceilings)
         self.assertFalse(early.allow_floating_platform_pits)
@@ -149,23 +154,22 @@ class TestClearanceGenerator(unittest.TestCase):
         self.assertGreater(platforms / total, 0.35)
 
     def test_switchbacks_can_reverse_direction(self):
-        from level.procedural import path_has_direction_change
-        from level.procedural._structures import FloorSeg, PathHead, paint_floor_run, try_switchback
+        from level.procedural._structures import PathHead, StructurePlacer, try_switchback
         from level.procedural._sketch_grid import SketchGrid
 
-        # Turn arounds are currently disabled by default per configuration.
         gen = ProceduralPlatformingGenerator(seed=0)
-        self.assertEqual(float(gen.cfg.SWITCHBACK_WEIGHT), 0.0)
-        self.assertEqual(float(gen.cfg.TURN_WEIGHT), 0.0)
+        self.assertGreater(float(gen.cfg.SWITCHBACK_WEIGHT), 0.0)
+        self.assertGreater(float(gen.cfg.TURN_WEIGHT), 0.0)
 
-        # Verify low-level try_switchback function works when invoked directly.
         grid = SketchGrid()
-        start = paint_floor_run(grid, x0=0, x1=4, floor_y=10, clearance_h=3)
-        head = PathHead(1, start, None)
+        placer = StructurePlacer(grid)
+        start = placer.paint_floor_run(x0=0, x1=4, floor_y=10, clearance_h=3)
+        head = PathHead(1, start, None, clearance_h=3)
         result = try_switchback(
             grid,
             head,
             climb_delta=2,
+            max_step=2,
             length=3,
             continue_length=4,
             clearance_h=3,
@@ -173,6 +177,112 @@ class TestClearanceGenerator(unittest.TestCase):
         )
         self.assertIsNotNone(result)
         self.assertEqual(result.direction, -1)
+        self.assertLess(result.floor_y, 10)
+        self.assertGreaterEqual(10 - result.floor_y, 4)
+        self.assertTrue(
+            any(grid.is_platform(x, result.floor_y) for x in range(0, 4)),
+            "climb switchback must roof the origin run with a return floor",
+        )
+        tip = 4
+        self.assertFalse(
+            grid.is_platform(tip, 10),
+            "climb switchback must not brick the origin doorway with a solid face",
+        )
+        self.assertTrue(
+            grid.is_platform(tip, 9),
+            "climb switchback needs a 1-tile stair tread in the doorway",
+        )
+
+    def test_shallow_drop_cannot_turn(self):
+        from level.procedural._structures import FloorSeg, PathHead, StructurePlacer
+
+        head = PathHead(1, FloorSeg(0, 4, 12), prev_floor_y=10, clearance_h=3)
+        self.assertFalse(StructurePlacer.can_turn(head))
+
+    def test_deep_drop_switchback_reverses_under_floor(self):
+        from level.procedural._structures import PathHead, StructurePlacer
+        from level.procedural._sketch_grid import SketchGrid
+
+        grid = SketchGrid()
+        placer = StructurePlacer(grid)
+        start = placer.paint_floor_run(x0=0, x1=5, floor_y=8, clearance_h=3)
+        head = PathHead(1, start, None, clearance_h=3)
+        result = placer.switchback(
+            head,
+            total_delta=-4,
+            max_step=4,
+            length=4,
+            continue_length=4,
+            clearance_h=3,
+            span_clearance_h=5,
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.direction, -1)
+        self.assertGreaterEqual(result.floor_y - 8, 4)
+        self.assertTrue(
+            any(grid.is_platform(x, result.floor_y) for x in range(0, 5)),
+            "drop switchback must run a basement floor under the origin",
+        )
+        self.assertFalse(
+            grid.is_platform(5, 8),
+            "drop switchback must leave a walk-off at the origin tip",
+        )
+
+    def test_failed_switchback_continue_rolls_back(self):
+        from level.procedural._structures import PathHead, StructurePlacer
+        from level.procedural._sketch_grid import SketchGrid
+
+        grid = SketchGrid()
+        placer = StructurePlacer(grid)
+        start = placer.paint_floor_run(x0=0, x1=5, floor_y=10, clearance_h=3)
+        for x in range(0, 5):
+            grid.paint_clearance(x, 6)
+        before = set(grid.platform_cells())
+        head = PathHead(1, start, None, clearance_h=3)
+        result = placer.switchback(
+            head,
+            climb_delta=4,
+            max_step=4,
+            length=3,
+            continue_length=4,
+            clearance_h=3,
+            span_clearance_h=5,
+        )
+        self.assertIsNone(result)
+        self.assertEqual(grid.platform_cells(), before)
+
+    def test_stepper_switchback_flips_heading(self):
+        from level.procedural._clearance import ClearanceHeightState
+        from level.procedural._structures import PathHead, StructurePlacer
+        from level.procedural._sketch_grid import SketchGrid
+
+        gen = ProceduralPlatformingGenerator(seed=1)
+        grid = SketchGrid()
+        placer = StructurePlacer(grid, limits=gen.limits)
+        gen._structures = placer
+        gen._clearance = placer.clearance
+        start = placer.paint_floor_run(x0=0, x1=5, floor_y=12, clearance_h=3)
+        head = PathHead(1, start, None, clearance_h=3)
+        clearance = ClearanceHeightState(
+            current=3, min_h=3, max_h=3, max_step=0, stay_weight=1.0, change_weight=0.0
+        )
+        result = gen._apply_structure(grid, head, "switchback", clearance)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.direction, -1)
+
+    def test_switchback_levels_keep_spawn_and_goal(self):
+        for seed in range(8):
+            gen = ProceduralPlatformingGenerator(seed=seed)
+            sketch = gen.generate_sketch(f"sb_actors_{seed}")
+            labels = [
+                lab
+                for row in sketch.cells
+                for cell in row
+                if cell
+                for lab in cell
+            ]
+            self.assertIn("delver", labels, f"seed {seed}")
+            self.assertIn("goal", labels, f"seed {seed}")
 
     def test_neighbor_pits_leave_exact_bridge_width(self):
         from level.procedural._clearance import ClearanceHeightState
@@ -717,6 +827,13 @@ class TestClearanceGenerator(unittest.TestCase):
                     above_air = not above or "platform" not in above
                     below_air = not below or "platform" not in below
                     if above_air and below_air:
+                        left = cells[y][x - 1]
+                        right = cells[y][x + 1]
+                        floor_run = (left and "platform" in left) or (
+                            right and "platform" in right
+                        )
+                        if floor_run:
+                            continue
                         self.assertIn(
                             (x, y),
                             allowed,

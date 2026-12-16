@@ -40,6 +40,12 @@ class SketchGrid:
     def is_clearance(self, x: int, y: int) -> bool:
         return self.get(x, y) == CellKind.CLEARANCE
 
+    def column_has_platform(self, x: int) -> bool:
+        return any(
+            px == x and kind == CellKind.PLATFORM
+            for (px, _py), kind in self._cells.items()
+        )
+
     def is_blocked_for_platform(self, x: int, y: int) -> bool:
         """True if painting a platform here would violate enforced empty clearance."""
         kind = self.get(x, y)
@@ -71,6 +77,30 @@ class SketchGrid:
         if not self._cells:
             return 0, 0, 0, 0
         return self.min_x, self.min_y, self.max_x, self.max_y
+
+    def snapshot(self) -> tuple:
+        """Capture paint state so a failed composite can roll back."""
+        return (
+            dict(self._cells),
+            set(self.pit_columns),
+            list(self.short_jump_ceilings),
+            list(self.floating_platforms),
+            self.min_x,
+            self.max_x,
+            self.min_y,
+            self.max_y,
+        )
+
+    def restore(self, snap: tuple) -> None:
+        cells, pits, shorts, floats, min_x, max_x, min_y, max_y = snap
+        self._cells = dict(cells)
+        self.pit_columns = set(pits)
+        self.short_jump_ceilings = list(shorts)
+        self.floating_platforms = list(floats)
+        self.min_x = min_x
+        self.max_x = max_x
+        self.min_y = min_y
+        self.max_y = max_y
 
     def _expand(self, x: int, y: int) -> None:
         if len(self._cells) == 1:

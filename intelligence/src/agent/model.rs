@@ -1,4 +1,7 @@
-use crate::environments::{GLOBAL_STATE_SIZE, LOCAL_VIEW_CELLS};
+use crate::environments::{
+    observation::LOCAL_VIEW_RADIUS, GLOBAL_STATE_SIZE, LOCAL_VIEW_CELLS,
+};
+use ai_delver_level::MAX_GRID_SIZE;
 use tch::{
     nn::{self, RNN},
     Device, Kind, Tensor,
@@ -12,7 +15,7 @@ pub struct NetworkOutput {
 
 pub struct ActorCritic {
     local: nn::Linear,
-    global_norm: nn::LayerNorm,
+    global_scale: Tensor,
     global: nn::Linear,
     input: nn::Sequential,
     lstm: nn::LSTM,
@@ -41,11 +44,12 @@ impl ActorCritic {
             local_feature_dim,
             Default::default(),
         );
-        let global_norm = nn::layer_norm(
-            vs / "global_norm",
-            vec![GLOBAL_STATE_SIZE as i64],
-            Default::default(),
-        );
+        // The goal offsets arrive as fractions of the largest possible map, so
+        // they are restated in view radii (1.0 = the edge of the local view).
+        // The other features already span about [-1, 1].
+        let mut scale = [1.0_f32; GLOBAL_STATE_SIZE];
+        scale[..2].fill(MAX_GRID_SIZE as f32 / LOCAL_VIEW_RADIUS as f32);
+        let global_scale = Tensor::from_slice(&scale).to_device(device);
         let global = nn::linear(
             vs / "global",
             GLOBAL_STATE_SIZE as i64,
@@ -79,7 +83,7 @@ impl ActorCritic {
         let value_head = nn::linear(vs / "value", 64, 1, Default::default());
         Self {
             local,
-            global_norm,
+            global_scale,
             global,
             input,
             lstm,
@@ -108,7 +112,7 @@ impl ActorCritic {
             .view([batch, steps, self.local_feature_dim]);
         let global_features = global
             .view([-1, GLOBAL_STATE_SIZE as i64])
-            .apply(&self.global_norm)
+            .g_mul(&self.global_scale)
             .apply(&self.global)
             .relu()
             .view([batch, steps, 64]);
@@ -169,7 +173,7 @@ impl ActorCritic {
     ) -> (Tensor, Tensor, Tensor, Tensor) {
         let batch = local.size()[0];
         let local_features = local.apply(&self.local).relu();
-        let global_features = global.apply(&self.global_norm).apply(&self.global).relu();
+        let global_features = (global * &self.global_scale).apply(&self.global).relu();
         let features = Tensor::cat(&[local_features, global_features], -1).apply(&self.input);
         let keep = (Tensor::ones([batch], (Kind::Float, self.device)) - episode_starts)
             .view([1, batch, 1]);
@@ -207,7 +211,7 @@ impl ActorCritic {
     ) -> (Tensor, Tensor) {
         let batch = local.size()[0];
         let local_features = local.apply(&self.local).relu();
-        let global_features = global.apply(&self.global_norm).apply(&self.global).relu();
+        let global_features = (global * &self.global_scale).apply(&self.global).relu();
         let features = Tensor::cat(&[local_features, global_features], -1).apply(&self.input);
         let keep = (Tensor::ones([batch], (Kind::Float, self.device)) - episode_starts)
             .view([1, batch, 1]);

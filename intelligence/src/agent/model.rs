@@ -113,20 +113,8 @@ impl ActorCritic {
             .relu()
             .view([batch, steps, 64]);
         let features = Tensor::cat(&[local_features, global_features], -1).apply(&self.input);
-        let mut state = self.lstm.zero_state(batch);
-        let mut outputs = Vec::with_capacity(steps as usize);
-        for step in 0..steps {
-            let keep = (Tensor::ones([batch], (Kind::Float, self.device))
-                - episode_starts.select(1, step))
-            .view([1, batch, 1]);
-            state = nn::LSTMState((state.h() * &keep, state.c() * keep));
-            let (output, next_state) = self
-                .lstm
-                .seq_init(&features.select(1, step).unsqueeze(1), &state);
-            state = next_state;
-            outputs.push(output.squeeze_dim(1));
-        }
-        let hidden = Tensor::stack(&outputs, 1)
+        let hidden = self
+            .unroll(&features, episode_starts)
             .view([-1, self.lstm_hidden_size])
             .apply(&self.output)
             .relu();
@@ -135,6 +123,37 @@ impl ActorCritic {
             jump_logits: hidden.apply(&self.jump_head).view([batch, steps, 2]),
             values: hidden.apply(&self.value_head).view([batch, steps]),
         }
+    }
+
+    /// Runs the LSTM over `[batch, steps, features]`, clearing the state of any
+    /// sequence whose episode restarts.
+    ///
+    /// Stretches without a restart go through in a single call: one call per step
+    /// spends nearly all of the update launching tiny GPU jobs.
+    fn unroll(&self, features: &Tensor, episode_starts: &Tensor) -> Tensor {
+        let (batch, steps) = (features.size()[0], features.size()[1]);
+        // One device read per minibatch: which steps restart any sequence.
+        let restarts = Vec::<f32>::try_from(&episode_starts.amax([0], false).to_device(Device::Cpu))
+            .expect("episode starts are floats");
+        let mut boundaries = vec![0];
+        boundaries.extend((1..steps).filter(|&step| restarts[step as usize] != 0.0));
+        boundaries.push(steps);
+
+        let mut state = self.lstm.zero_state(batch);
+        let mut outputs = Vec::with_capacity(boundaries.len() - 1);
+        for segment in boundaries.windows(2) {
+            let (start, end) = (segment[0], segment[1]);
+            let keep = (Tensor::ones([batch], (Kind::Float, self.device))
+                - episode_starts.select(1, start))
+            .view([1, batch, 1]);
+            state = nn::LSTMState((state.h() * &keep, state.c() * keep));
+            let (output, next_state) = self
+                .lstm
+                .seq_init(&features.narrow(1, start, end - start), &state);
+            state = next_state;
+            outputs.push(output);
+        }
+        Tensor::cat(&outputs, 1)
     }
 
     pub fn initial_state(&self, batch: i64) -> nn::LSTMState {
@@ -209,5 +228,55 @@ impl ActorCritic {
                 .expect("jump max")[0];
         let confidence = (max_run_p + max_jump_p) / 2.0;
         (run, jump, confidence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The straightforward unroll: one LSTM call per step.
+    fn unroll_stepwise(model: &ActorCritic, features: &Tensor, starts: &Tensor) -> Tensor {
+        let batch = features.size()[0];
+        let mut state = model.lstm.zero_state(batch);
+        let outputs: Vec<_> = (0..features.size()[1])
+            .map(|step| {
+                let keep: Tensor = 1.0 - starts.select(1, step);
+                let keep = keep.view([1, batch, 1]);
+                state = nn::LSTMState((state.h() * &keep, state.c() * keep));
+                let (output, next) = model.lstm.seq_init(&features.narrow(1, step, 1), &state);
+                state = next;
+                output
+            })
+            .collect();
+        Tensor::cat(&outputs, 1)
+    }
+
+    #[test]
+    fn segmented_unroll_matches_stepwise() {
+        tch::manual_seed(7);
+        crate::cuda_preload::ensure_torch_cuda_loaded();
+        for device in [Device::Cpu, Device::cuda_if_available()] {
+            let vs = nn::VarStore::new(device);
+            let model = ActorCritic::new(&vs.root(), device, 16, 8, 16);
+            let features = Tensor::randn([4, 12, 8], (Kind::Float, device));
+            // No restarts, scattered restarts (first and last step), all restarts.
+            let scattered = Tensor::zeros([4, 12], (Kind::Float, device));
+            for (env, step) in [(0, 0), (1, 5), (2, 5), (3, 6), (0, 11)] {
+                let _ = scattered.get(env).get(step).fill_(1.0);
+            }
+            for starts in [
+                Tensor::zeros([4, 12], (Kind::Float, device)),
+                scattered,
+                Tensor::ones([4, 12], (Kind::Float, device)),
+            ] {
+                let difference = (model.unroll(&features, &starts)
+                    - unroll_stepwise(&model, &features, &starts))
+                .abs()
+                .max()
+                .double_value(&[]);
+                assert!(difference < 1e-5, "{device:?}: {difference}");
+            }
+        }
     }
 }

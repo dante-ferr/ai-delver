@@ -289,13 +289,31 @@ pub fn train(
                 showcase_hash,
                 &clear_progress,
             );
-            match showcase::run_showcase(
+            // Scouts play alongside the greedy episode. Its result decides how many of
+            // them count, so play enough for either outcome.
+            let scouting = base_config.goal_rehearsal_lock && !base_config.no_learning;
+            let mut modes = vec![showcase::ActionMode::Greedy];
+            if scouting {
+                let most_scouts = base_config
+                    .scout_episodes_for_level(None)
+                    .max(base_config.scout_episodes_for_level(Some(0)));
+                modes.resize(1 + most_scouts, showcase::ActionMode::Stochastic);
+            }
+            let (greedy, scouts) = match showcase::run_episodes(
                 Arc::clone(showcase_level),
                 showcase_hash,
                 level_cfg.as_ref(),
                 &ppo,
                 device,
+                &modes,
             ) {
+                Ok(mut episodes) => {
+                    let greedy = episodes.remove(0);
+                    (Ok(greedy), episodes)
+                }
+                Err(error) => (Err(error), Vec::new()),
+            };
+            match greedy {
                 Ok(result) => {
                     if result.victorious {
                         mark_level_cleared(&mut clear_progress, showcase_hash);
@@ -364,41 +382,14 @@ pub fn train(
                 }
             }
 
-            if base_config.goal_rehearsal_lock && !base_config.no_learning {
+            if scouting {
                 let cycles_since = clear_progress.get(showcase_hash.as_str()).copied();
                 let scout_budget = base_config.scout_episodes_for_level(cycles_since);
-                for scout_idx in 0..scout_budget {
-                    let scout_cfg = annealed_config_for_hash(
-                        &base_config,
-                        showcase_hash,
-                        &clear_progress,
-                    );
-                    match showcase::run_scout(
-                        Arc::clone(showcase_level),
-                        showcase_hash,
-                        scout_cfg.as_ref(),
-                        &ppo,
-                        device,
-                    ) {
-                        Ok(scout) => {
-                            if scout.victorious {
-                                mark_level_cleared(&mut clear_progress, showcase_hash);
-                                polish_fail_streaks.insert(showcase_hash.clone(), 0);
-                                lock_candidates
-                                    .push((scout, format!("scout-{scout_idx}")));
-                            }
-                        }
-                        Err(error) => {
-                            on_event(
-                                "info",
-                                json!({
-                                    "message": format!(
-                                        "Goal Rehearsal scout failed for {}: {error:#}",
-                                        showcase_hash
-                                    )
-                                }),
-                            );
-                        }
+                for (scout_idx, scout) in scouts.into_iter().take(scout_budget).enumerate() {
+                    if scout.victorious {
+                        mark_level_cleared(&mut clear_progress, showcase_hash);
+                        polish_fail_streaks.insert(showcase_hash.clone(), 0);
+                        lock_candidates.push((scout, format!("scout-{scout_idx}")));
                     }
                 }
             }

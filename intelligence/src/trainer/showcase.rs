@@ -2,12 +2,13 @@ use crate::{
     agent::ppo::{Ppo, RehearsalTrajectory},
     config::Config,
     environments::{
-        level_env::{DelverPose, LevelEnvironment},
+        level_env::{DelverPose, LevelEnvironment, Observation},
         GLOBAL_STATE_SIZE, LOCAL_VIEW_CELLS,
     },
 };
 use ai_delver_level::Level;
-use anyhow::Result;
+use anyhow::{Context, Result};
+use rayon::prelude::*;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tch::{no_grad, Device, Kind, Tensor};
@@ -39,166 +40,220 @@ pub fn run_showcase(
     ppo: &Ppo,
     device: Device,
 ) -> Result<ShowcaseResult> {
-    run_episode(level, level_hash, config, ppo, device, ActionMode::Greedy)
+    run_episodes(level, level_hash, config, ppo, device, &[ActionMode::Greedy])?
+        .pop()
+        .context("one mode produces one episode")
 }
 
-/// Runs one stochastic scout episode for Goal Rehearsal Lock.
-pub fn run_scout(
+/// Runs one episode per entry of `modes`, side by side: each step is a single
+/// batched policy call, then the environments advance in parallel. Results keep
+/// the order of `modes`.
+pub fn run_episodes(
     level: Arc<Level>,
     level_hash: &str,
     config: &Config,
     ppo: &Ppo,
     device: Device,
-) -> Result<ShowcaseResult> {
-    run_episode(
-        level,
-        level_hash,
-        config,
-        ppo,
-        device,
-        ActionMode::Stochastic,
-    )
-}
-
-fn run_episode(
-    level: Arc<Level>,
-    level_hash: &str,
-    config: &Config,
-    ppo: &Ppo,
-    device: Device,
-    mode: ActionMode,
-) -> Result<ShowcaseResult> {
-    let mut env = LevelEnvironment::new(Arc::clone(&level), Arc::new(config.clone()));
-    env.set_augmentations_enabled(false);
-    let mut observation = env.reset();
-    let mut recurrent = ppo.model.initial_state(1);
-    let mut episode_start = 1.0_f32;
-    let mut actions = Vec::new();
-    let mut frame_snapshots = Vec::new();
-    let mut victorious = false;
-    let mut total_reward = 0.0_f32;
-    let mut jump_takeoffs = 0usize;
-    let mut local_data = Vec::new();
-    let mut global_data = Vec::new();
-    let mut starts_data = Vec::new();
-    let mut runs_data = Vec::new();
-    let mut jumps_data = Vec::new();
+    modes: &[ActionMode],
+) -> Result<Vec<ShowcaseResult>> {
+    let config = Arc::new(config.clone());
+    let mut episodes: Vec<_> = modes
+        .iter()
+        .map(|&mode| Episode::new(Arc::clone(&level), Arc::clone(&config), mode))
+        .collect();
+    let batch = episodes.len() as i64;
+    let mut recurrent = ppo.model.initial_state(batch);
+    let samples = modes.contains(&ActionMode::Stochastic);
     let max_steps = (config.max_seconds_per_episode * config.actions_per_second).max(1);
 
-    let mut prev_on_ground = true;
-    let mut previous_on_air_vy = 0.0_f32;
-    frame_snapshots.push(frame_snapshot_from_pose(
-        env.delver_pose(),
-        prev_on_ground,
-        &mut previous_on_air_vy,
-    ));
-    prev_on_ground = env.delver_pose().is_on_ground;
-
-    let mut total_confidence = 0.0_f32;
-    let mut step_count = 0_usize;
-
-    for _ in 0..max_steps {
-        local_data.extend_from_slice(&observation.local_view);
-        global_data.extend_from_slice(&observation.global_state);
-        starts_data.push(episode_start);
-
-        let local = Tensor::from_slice(&observation.local_view)
-            .view([1, LOCAL_VIEW_CELLS as i64])
-            .to_device(device);
-        let global = Tensor::from_slice(&observation.global_state)
-            .view([1, GLOBAL_STATE_SIZE as i64])
-            .to_device(device);
-        let starts = Tensor::from_slice(&[episode_start]).to_device(device);
-        let (run_idx, jump_idx, conf) = no_grad(|| match mode {
-            ActionMode::Greedy => {
-                let (run, jump, conf) = ppo.model.greedy_action_with_confidence(
-                    &local,
-                    &global,
-                    &starts,
-                    &mut recurrent,
-                );
-                let run_idx =
-                    Vec::<i64>::try_from(&run.to_device(Device::Cpu).to_kind(Kind::Int64))
-                        .expect("run action")[0];
-                let jump_idx =
-                    Vec::<i64>::try_from(&jump.to_device(Device::Cpu).to_kind(Kind::Int64))
-                        .expect("jump action")[0];
-                (run_idx, jump_idx, conf)
-            }
-            ActionMode::Stochastic => {
-                let (run, jump, _log_prob, _value) =
-                    ppo.model
-                        .action_and_value(&local, &global, &starts, &mut recurrent);
-                let run_idx =
-                    Vec::<i64>::try_from(&run.to_device(Device::Cpu).to_kind(Kind::Int64))
-                        .expect("run action")[0];
-                let jump_idx =
-                    Vec::<i64>::try_from(&jump.to_device(Device::Cpu).to_kind(Kind::Int64))
-                        .expect("jump action")[0];
-                // Scouts use greedy confidence only as a weak tie-break signal; sample
-                // confidence is not comparable, so leave near zero unless later needed.
-                (run_idx, jump_idx, 0.0_f32)
-            }
-        });
-        total_confidence += conf;
-        step_count += 1;
-        runs_data.push(run_idx);
-        jumps_data.push(jump_idx);
-        actions.push(json!({
-            "run": run_idx - 1,
-            "jump": jump_idx != 0,
-        }));
-        let step = env.step(run_idx, jump_idx);
-        if step.jump_takeoff {
-            jump_takeoffs += 1;
-        }
-        total_reward += step.reward;
-        let pose = env.delver_pose();
-        frame_snapshots.push(frame_snapshot_from_pose(
-            pose,
-            prev_on_ground,
-            &mut previous_on_air_vy,
-        ));
-        prev_on_ground = pose.is_on_ground;
-        observation = step.observation;
-        episode_start = 0.0;
-        if step.done {
-            victorious = step.victory;
+    for step in 0..max_steps {
+        if episodes.iter().all(|episode| episode.done) {
             break;
+        }
+        // Finished episodes keep their row in the batch, so the LSTM state stays
+        // aligned; their actions are ignored.
+        let local: Vec<f32> = episodes
+            .iter()
+            .flat_map(|episode| episode.observation.local_view)
+            .collect();
+        let global: Vec<f32> = episodes
+            .iter()
+            .flat_map(|episode| episode.observation.global_state)
+            .collect();
+        let episode_start = if step == 0 { 1.0_f32 } else { 0.0 };
+        let probs = no_grad(|| {
+            let (run, jump) = ppo.model.action_probs(
+                &Tensor::from_slice(&local)
+                    .view([batch, LOCAL_VIEW_CELLS as i64])
+                    .to_device(device),
+                &Tensor::from_slice(&global)
+                    .view([batch, GLOBAL_STATE_SIZE as i64])
+                    .to_device(device),
+                &Tensor::from_slice(&vec![episode_start; modes.len()]).to_device(device),
+                &mut recurrent,
+            );
+            // One transfer for both heads.
+            Tensor::cat(&[run, jump], 1).to_device(Device::Cpu)
+        });
+        let run_probs = probs.narrow(1, 0, 3);
+        let jump_probs = probs.narrow(1, 3, 2);
+        let choose = |head: &Tensor| {
+            let greedy = to_indices(&head.argmax(-1, false));
+            let sampled = if samples {
+                to_indices(&head.multinomial(1, true).squeeze_dim(1))
+            } else {
+                Vec::new()
+            };
+            (greedy, sampled)
+        };
+        let (greedy_runs, sampled_runs) = choose(&run_probs);
+        let (greedy_jumps, sampled_jumps) = choose(&jump_probs);
+        let max_run = to_floats(&run_probs.max_dim(-1, false).0);
+        let max_jump = to_floats(&jump_probs.max_dim(-1, false).0);
+
+        episodes
+            .par_iter_mut()
+            .enumerate()
+            .filter(|(_, episode)| !episode.done)
+            .for_each(|(row, episode)| {
+                let (run, jump, confidence) = match episode.mode {
+                    ActionMode::Greedy => (
+                        greedy_runs[row],
+                        greedy_jumps[row],
+                        (max_run[row] + max_jump[row]) / 2.0,
+                    ),
+                    // Scouts use greedy confidence only as a weak tie-break signal; sample
+                    // confidence is not comparable, so leave near zero unless later needed.
+                    ActionMode::Stochastic => (sampled_runs[row], sampled_jumps[row], 0.0),
+                };
+                episode.advance(run, jump, confidence, episode_start);
+            });
+    }
+
+    episodes
+        .into_iter()
+        .map(|episode| episode.finish(level_hash, config.actions_per_second))
+        .collect()
+}
+
+fn to_indices(tensor: &Tensor) -> Vec<i64> {
+    Vec::<i64>::try_from(&tensor.to_kind(Kind::Int64)).expect("action indices")
+}
+
+fn to_floats(tensor: &Tensor) -> Vec<f32> {
+    Vec::<f32>::try_from(&tensor.to_kind(Kind::Float)).expect("probabilities")
+}
+
+/// Bookkeeping for one of the episodes played side by side.
+struct Episode {
+    mode: ActionMode,
+    env: LevelEnvironment,
+    observation: Observation,
+    done: bool,
+    victorious: bool,
+    total_reward: f32,
+    total_confidence: f32,
+    jump_takeoffs: usize,
+    actions: Vec<Value>,
+    frame_snapshots: Vec<Value>,
+    prev_on_ground: bool,
+    previous_on_air_vy: f32,
+    transitions: RehearsalTrajectory,
+}
+
+impl Episode {
+    fn new(level: Arc<Level>, config: Arc<Config>, mode: ActionMode) -> Self {
+        let mut env = LevelEnvironment::new(level, config);
+        env.set_augmentations_enabled(false);
+        let observation = env.reset();
+        let mut previous_on_air_vy = 0.0_f32;
+        let first_frame = frame_snapshot_from_pose(env.delver_pose(), true, &mut previous_on_air_vy);
+        let prev_on_ground = env.delver_pose().is_on_ground;
+        Self {
+            mode,
+            env,
+            observation,
+            done: false,
+            victorious: false,
+            total_reward: 0.0,
+            total_confidence: 0.0,
+            jump_takeoffs: 0,
+            actions: Vec::new(),
+            frame_snapshots: vec![first_frame],
+            prev_on_ground,
+            previous_on_air_vy,
+            transitions: RehearsalTrajectory {
+                local: Vec::new(),
+                global: Vec::new(),
+                episode_starts: Vec::new(),
+                runs: Vec::new(),
+                jumps: Vec::new(),
+                steps: 0,
+            },
         }
     }
 
-    let avg_confidence = if step_count > 0 {
-        total_confidence / step_count as f32
-    } else {
-        0.0
-    };
+    fn advance(&mut self, run: i64, jump: i64, confidence: f32, episode_start: f32) {
+        let transitions = &mut self.transitions;
+        transitions
+            .local
+            .extend_from_slice(&self.observation.local_view);
+        transitions
+            .global
+            .extend_from_slice(&self.observation.global_state);
+        transitions.episode_starts.push(episode_start);
+        transitions.runs.push(run);
+        transitions.jumps.push(jump);
+        transitions.steps += 1;
+        self.total_confidence += confidence;
+        self.actions.push(json!({
+            "run": run - 1,
+            "jump": jump != 0,
+        }));
 
-    let trajectory = json!({
-        "actions_per_second": config.actions_per_second,
-        "victorious": victorious,
-        "level_hash": level_hash,
-        "total_reward": total_reward,
-        "policy_confidence": avg_confidence,
-        "jump_takeoffs": jump_takeoffs,
-        "delver_actions": actions,
-        "frame_snapshots": frame_snapshots,
-    });
+        let step = self.env.step(run, jump);
+        if step.jump_takeoff {
+            self.jump_takeoffs += 1;
+        }
+        self.total_reward += step.reward;
+        let pose = self.env.delver_pose();
+        self.frame_snapshots.push(frame_snapshot_from_pose(
+            pose,
+            self.prev_on_ground,
+            &mut self.previous_on_air_vy,
+        ));
+        self.prev_on_ground = pose.is_on_ground;
+        self.observation = step.observation;
+        if step.done {
+            self.done = true;
+            self.victorious = step.victory;
+        }
+    }
 
-    Ok(ShowcaseResult {
-        trajectory_json: serde_json::to_string(&trajectory)?,
-        victorious,
-        jump_takeoffs,
-        policy_confidence: avg_confidence,
-        transitions: RehearsalTrajectory {
-            local: local_data,
-            global: global_data,
-            episode_starts: starts_data,
-            runs: runs_data,
-            jumps: jumps_data,
-            steps: step_count,
-        },
-    })
+    fn finish(self, level_hash: &str, actions_per_second: usize) -> Result<ShowcaseResult> {
+        let avg_confidence = if self.transitions.steps > 0 {
+            self.total_confidence / self.transitions.steps as f32
+        } else {
+            0.0
+        };
+        let trajectory = json!({
+            "actions_per_second": actions_per_second,
+            "victorious": self.victorious,
+            "level_hash": level_hash,
+            "total_reward": self.total_reward,
+            "policy_confidence": avg_confidence,
+            "jump_takeoffs": self.jump_takeoffs,
+            "delver_actions": self.actions,
+            "frame_snapshots": self.frame_snapshots,
+        });
+        Ok(ShowcaseResult {
+            trajectory_json: serde_json::to_string(&trajectory)?,
+            victorious: self.victorious,
+            jump_takeoffs: self.jump_takeoffs,
+            policy_confidence: avg_confidence,
+            transitions: self.transitions,
+        })
+    }
 }
 
 fn frame_snapshot_from_pose(
@@ -279,6 +334,70 @@ mod tests {
             is_on_ground,
             action_run,
             action_jump,
+        }
+    }
+
+    #[test]
+    fn side_by_side_episodes_match_solo_ones() {
+        tch::manual_seed(7);
+        let level = Arc::new(
+            Level::from_json(
+                r#"{
+                  "_name": "t",
+                  "map": {
+                    "grid_size": [8, 8],
+                    "tile_size": [16.0, 16.0],
+                    "tilemap": { "layers": [{ "elements": [
+                      {"name": "Terrain", "position": [0, 0], "size": [8, 1]}
+                    ]}] },
+                    "world_objects_map": { "layers": [{ "elements": [
+                      {"name": "delver", "position": [1, 5], "size": [1, 3]},
+                      {"name": "goal", "position": [6, 5], "size": [1, 1]}
+                    ]}] }
+                  }
+                }"#,
+            )
+            .expect("test level"),
+        );
+        let config = Config {
+            max_seconds_per_episode: 4,
+            ..Config::default()
+        };
+        let ppo = Ppo::new(config.clone(), Device::Cpu).expect("ppo");
+        let play = |modes: &[ActionMode]| {
+            run_episodes(Arc::clone(&level), "h", &config, &ppo, Device::Cpu, modes)
+                .expect("episodes")
+        };
+        let solo = play(&[ActionMode::Greedy]).remove(0);
+        let modes = [
+            ActionMode::Stochastic,
+            ActionMode::Greedy,
+            ActionMode::Stochastic,
+            ActionMode::Stochastic,
+        ];
+        let together = play(&modes);
+
+        assert_eq!(together.len(), modes.len());
+        assert_eq!(together[1].transitions.runs, solo.transitions.runs);
+        assert_eq!(together[1].transitions.jumps, solo.transitions.jumps);
+        assert_eq!(together[1].transitions.local, solo.transitions.local);
+        assert_eq!(together[1].victorious, solo.victorious);
+        assert!((together[1].policy_confidence - solo.policy_confidence).abs() < 1e-5);
+        // Every episode's record must replay to itself in a fresh environment.
+        for result in &together {
+            let steps = result.transitions.steps;
+            assert_eq!(result.transitions.runs.len(), steps);
+            assert_eq!(result.transitions.episode_starts.iter().sum::<f32>(), 1.0);
+            let mut env = LevelEnvironment::new(Arc::clone(&level), Arc::new(config.clone()));
+            env.set_augmentations_enabled(false);
+            let mut observation = env.reset();
+            for index in 0..steps {
+                let recorded = &result.transitions.local[index * LOCAL_VIEW_CELLS..];
+                assert_eq!(&recorded[..LOCAL_VIEW_CELLS], &observation.local_view[..]);
+                let step = env.step(result.transitions.runs[index], result.transitions.jumps[index]);
+                assert_eq!(step.done && step.victory, index + 1 == steps && result.victorious);
+                observation = step.observation;
+            }
         }
     }
 

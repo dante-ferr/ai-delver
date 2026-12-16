@@ -79,7 +79,10 @@ if [ -z "$BATCH_SIZE" ]; then
   BATCH_SIZE="$(sed -nE 's/^env_batch_size *= *([0-9]+).*/\1/p' "${SCRIPT_DIR}/intelligence/config.toml")"
   BATCH_SIZE="${BATCH_SIZE:-38}"
 fi
+# An automatic cap keeps following free RAM while the backend runs.
+ADAPT_MEMORY=""
 if [ -z "$MEMORY_LIMIT" ]; then
+  ADAPT_MEMORY="1"
   mem=$(( $(awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' /proc/meminfo) - 2 ))
   if [ "$mem" -lt 4 ]; then mem=4; elif [ "$mem" -gt 16 ]; then mem=16; fi
   MEMORY_LIMIT="${mem}G"
@@ -161,6 +164,12 @@ fi
 echo "🧹 Cleaning up old containers..."
 docker compose --project-directory ${SCRIPT_DIR} ${COMPOSE_FILES} down
 echo "🚀 docker compose up ${DETACH_FLAG:-(attached)} ${BUILD_FLAG}"
+if [ -n "$ADAPT_MEMORY" ]; then
+  # Outlives this script when detached; attached, it ends with the script.
+  nohup "${SCRIPT_DIR}/docker/adapt-memory.sh" "${CONTAINER_NAME}" >/dev/null 2>&1 &
+  watcher=$!
+  [ -n "${DETACH_FLAG}" ] || trap 'kill "$watcher" 2>/dev/null || true' EXIT
+fi
 docker compose --project-directory ${SCRIPT_DIR} ${COMPOSE_FILES} up ${DETACH_FLAG} ${BUILD_FLAG} --remove-orphans
 if [ -n "${DETACH_FLAG}" ]; then
   echo "🩺 Waiting for training server on :8001 ..."

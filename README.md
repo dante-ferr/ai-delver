@@ -27,7 +27,7 @@ The first run is slow: it builds the Docker image and compiles the Rust trainer.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AI_ARGS` | auto | Backend resources (also the default for `make run-ai-dev`): batch size from `intelligence/config.toml` (38); memory cap of the RAM free at launch minus 2 GB (4–16 GB), with swap and shm derived from it. Anything you do not pass is still sized automatically |
+| `AI_ARGS` | auto | Backend resources (also the default for `make run-ai-dev`): batch size from `intelligence/config.toml` (38); memory cap of the RAM free at launch minus 2 GB (4–16 GB), with swap and shm derived from it. Anything you do not pass is still sized automatically. Unless you pass `--memory`, the cap keeps following free RAM during training |
 | `AI_GPU` | `auto` | Uses the GPU when an NVIDIA card and the NVIDIA Container Toolkit are present; `gpu` or `cpu` forces a mode |
 | `AI_HEALTH_TIMEOUT` | `1800` | Seconds to wait for the backend |
 | `CLIENT_ENTRY` | `editor` | `editor`, `game` or `ai` |

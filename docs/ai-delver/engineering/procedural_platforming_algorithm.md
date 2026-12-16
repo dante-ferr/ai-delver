@@ -163,7 +163,9 @@ Contiguous height change **without** a pit gap: a vertical face of platform tile
 
 ### Turn / switchback
 
-A turn reverses travel direction only when the current floor is **higher** than the previous floor (you turned around on a ledge). Switchback = climb shift + turn + continue the other way. Weights are often `0` in TOML today to keep single-path linear levels.
+A turn reverses travel direction when the current floor sits fully **above or below** the previous floor by at least standing-corridor height plus one tile. That lets the return path walk **over** the old envelope (after a climb) or **under** the old slab (after a deep drop). Shallow lips cannot turn — those stay on heading (jump back up the face, or a one-way fall).
+
+Switchback is one height shift at the current tip (tall enough to clear the old corridor), then a return floor over or under the origin run. Climbs use 1-tile forward stair treads; drops are a walk-off (the origin doorway is not filled with a pillar). If the return continue cannot be painted, the whole switchback is rolled back. Pit gaps stay one-way. Finalize keeps air above every path floor so a second story is not filled with rock just because it is not 4-connected through air to spawn. Weights live in `procedural_platforming.toml` (`turn_weight`, `switchback_weight`, `post_climb_turn_odds`, `post_drop_turn_odds`).
 
 ### Composites (patterns on top of basics)
 

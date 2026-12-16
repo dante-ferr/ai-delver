@@ -1,7 +1,7 @@
 [book]
 authors = ["Dante"]
 language = "en"
-src = "src"
+src = "ai-delver"
 title = "AI Delver Documentation"
 
 [output.html]

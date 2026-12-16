@@ -86,8 +86,8 @@ Physics TOMLs (delver.toml + world.toml)
 4. **Curriculum Training Integration**:
    - Integrate `curriculum.py` phases into the RL training server so Delvers train progressively across obstacle-specific phases (`flat_run` → `same_height_pits` → `rises` → `falls` → `short_jumps` → `floating_platforms` → `mixed`).
 
-5. **Directional Turn Re-enabling**:
-   - Turn-arounds (`turn_weight` and `switchback_weight`) are currently disabled ($0.0$) in `procedural_platforming.toml` for single-path linearity validation. Re-enable them when curriculum phases require vertical switchbacks.
+5. **Directional turn-arounds**:
+   - Re-enabled. Switchbacks climb **over** or drop **under** the previous corridor until standing room no longer overlaps the old floor/EEA, then reverse. Climbs use 1-tile stair treads; drops are a walk-off (no solid doorway pillar). A failed return continue rolls the whole switchback back. Shallow height changes and pit falls stay one-way. Tuned via `turn_weight` / `switchback_weight` / `post_climb_turn_odds` / `post_drop_turn_odds` and `min_shift_delta_tiles`.
 
 ---
 

@@ -2,8 +2,8 @@
 __pycache__/
 .env
 docs/book/
-docs/src/temp/
-docs/src/.obsidian/
+docs/ai-delver/temp/
+docs/ai-delver/.obsidian/
 target/
 *.so
 .cursor

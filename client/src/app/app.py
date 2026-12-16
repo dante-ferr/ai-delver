@@ -7,6 +7,7 @@ from .navbar import Navbar
 from .theme import theme
 from .fonts import init_fonts
 from .ctk_cursor_patch import apply_ctk_cursor_patch
+from .repaint_patch import apply_repaint_patch
 
 
 ctk.set_appearance_mode("Dark")
@@ -27,6 +28,7 @@ class App(ctk.CTk):
 
         super().__init__()
         initialize_all_state_managers()
+        apply_repaint_patch(self)
 
         from src.config import config
 

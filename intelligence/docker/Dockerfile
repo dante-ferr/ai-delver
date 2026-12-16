@@ -27,7 +27,9 @@ RUN apt-get update && \
 # Use PyPI as the primary index and TORCH_INDEX_URL as an extra index: with
 # only --index-url pointed at download.pytorch.org, pip cannot install
 # typing-extensions (broken Name metadata on that index).
+# CUDA wheels are several GB; pip's 15 s default read timeout is easy to hit.
 RUN python3 -m pip install --break-system-packages --no-cache-dir \
+        --timeout 120 --retries 10 \
         "torch==${TORCH_VERSION}" \
         --extra-index-url "${TORCH_INDEX_URL}" && \
     TORCH_LIB="$(python3 -c 'import os, torch; print(os.path.join(os.path.dirname(torch.__file__), "lib"))')" && \

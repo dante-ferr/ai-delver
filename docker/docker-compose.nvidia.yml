@@ -1,5 +1,8 @@
 services:
   ai-delver-intelligence:
+    # Separate tag: the CPU and CUDA images carry different libtorch wheels, and
+    # sharing one tag would silently reuse whichever was built first.
+    image: ${AI_IMAGE:-ai-delver-intelligence:dev-cuda}
     runtime: nvidia
     build:
       args:

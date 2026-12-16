@@ -2,7 +2,7 @@
 
 # One command: backend in the background, client in the foreground; the backend
 # stops when the client exits. Overrides: see the header of run.sh, e.g.
-#   make run AI_ARGS="--batch-size=24 --memory=13G --swap=16G --shm=4g" AI_GPU=auto
+#   make run AI_ARGS="--batch-size=24 --memory=13G --swap=16G --shm=4g" AI_GPU=cpu
 run:
 	./run.sh
 

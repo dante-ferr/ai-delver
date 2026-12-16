@@ -21,19 +21,19 @@ Closing the client (or Ctrl+C) stops and removes the backend container.
 The first run is slow: it builds the Docker image and compiles the Rust trainer.
 
 **Requirements:** Linux with a display, Docker + Docker Compose plugin, [uv](https://docs.astral.sh/uv/)
-(or Poetry + Python 3.13), [Rust/cargo](https://rustup.rs), git, curl. A GPU is optional; the backend runs on CPU by default.
+(or Poetry + Python 3.13), [Rust/cargo](https://rustup.rs), git, curl. A GPU is optional; it is used automatically when available, otherwise the backend runs on CPU.
 
 **Defaults and overrides** (environment variables or `make` variables):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AI_ARGS` | `--batch-size=16 --memory=8G --swap=10G --shm=2g` | Backend resources (laptop with ~16 GB RAM) |
-| `AI_GPU` | `cpu` | `gpu` (needs NVIDIA Container Toolkit) or `auto` |
+| `AI_ARGS` | auto | Backend resources: batch size from `intelligence/config.toml` (38); memory cap of the RAM free at launch minus 2 GB (4–16 GB), with swap and shm derived from it |
+| `AI_GPU` | `auto` | Uses the GPU when an NVIDIA card and the NVIDIA Container Toolkit are present; `gpu` or `cpu` forces a mode |
 | `AI_HEALTH_TIMEOUT` | `1800` | Seconds to wait for the backend |
 | `CLIENT_ENTRY` | `editor` | `editor`, `game` or `ai` |
 | `KEEP_BACKEND` | `0` | `1` leaves the backend running after the client exits |
 
-Example: `make run AI_GPU=auto AI_ARGS="--batch-size=24 --memory=13G --swap=16G --shm=4g"`
+Example: `make run AI_GPU=cpu AI_ARGS="--batch-size=24 --memory=13G --swap=16G --shm=4g"`
 
 **Stopping:** close the client window or press Ctrl+C. If a backend was left running, `make stop`.
 

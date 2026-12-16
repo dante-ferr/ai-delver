@@ -3,9 +3,7 @@
 # The backend is stopped when the client exits (or on Ctrl+C).
 #
 # Overrides (environment variables):
-#   AI_ARGS            extra args for run-ai-dev.sh
-#                      (default: batch size = env_batch_size from
-#                      intelligence/config.toml; memory/swap/shm sized from free RAM)
+#   AI_ARGS            extra args for run-ai-dev.sh, which sizes anything not given
 #   AI_GPU             auto (default: GPU if usable, else CPU) | gpu | cpu
 #   AI_HEALTH_TIMEOUT  seconds to wait for the backend (default: 1800; first run compiles Rust)
 #   CLIENT_ENTRY       client entrypoint for client/run.sh: editor (default) | game | ai
@@ -16,20 +14,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-# Default backend sizes. Memory is a cap: the RAM free at launch minus 2 GB for
-# the client and desktop, kept within 4-16 GB;
-# swap (total) adds a quarter on top, and shm is a quarter of it (at most 4 GB).
-default_ai_args() {
-  local batch free_gb mem shm
-  batch="$(sed -nE 's/^env_batch_size *= *([0-9]+).*/\1/p' intelligence/config.toml)"
-  free_gb="$(awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' /proc/meminfo)"
-  mem=$((free_gb - 2))
-  if [ "$mem" -lt 4 ]; then mem=4; elif [ "$mem" -gt 16 ]; then mem=16; fi
-  shm=$((mem / 4))
-  if [ "$shm" -gt 4 ]; then shm=4; fi
-  echo "--batch-size=${batch:-38} --memory=${mem}G --swap=$((mem + mem / 4))G --shm=${shm}g"
-}
-AI_ARGS="${AI_ARGS:-$(default_ai_args)}"
+AI_ARGS="${AI_ARGS:-}"
 export AI_GPU="${AI_GPU:-auto}"
 export AI_HEALTH_TIMEOUT="${AI_HEALTH_TIMEOUT:-1800}"
 CLIENT_ENTRY="${CLIENT_ENTRY:-editor}"
@@ -42,19 +27,6 @@ command -v docker >/dev/null || die "Docker is required (https://docs.docker.com
 docker compose version >/dev/null 2>&1 || die "The Docker Compose plugin is required."
 command -v cargo >/dev/null || die "Rust (cargo) is required to build the runtime extension: https://rustup.rs"
 command -v curl >/dev/null || die "curl is required."
-
-# --- GPU detection -----------------------------------------------------------
-# A card alone is not enough: the Docker override needs the "nvidia" runtime.
-if [ "$AI_GPU" = "auto" ]; then
-  AI_GPU=cpu
-  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
-    if [[ "$(docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null)" == *nvidia* ]]; then
-      AI_GPU=gpu
-    else
-      echo "⚠️  NVIDIA GPU found, but Docker has no nvidia runtime; using CPU. Install the NVIDIA Container Toolkit to train on the GPU."
-    fi
-  fi
-fi
 
 # --- Submodules (fresh clone without --recurse-submodules) -------------------
 if [ ! -f pytiling-lib/pyproject.toml ] || [ ! -f pyglet-dragonbones-lib/pyproject.toml ]; then
@@ -133,8 +105,8 @@ echo "🦀 Building the runtime Rust extension..."
 (cd runtime && PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 ../client/.venv/bin/python build_rust.py)
 
 # --- Backend ---------------------------------------------------------------
-COMPOSE=(docker compose --project-directory "$ROOT" -f docker/docker-compose.yml -f docker/docker-compose.nvidia.yml)
-[ "$AI_GPU" = "gpu" ] || COMPOSE=(docker compose --project-directory "$ROOT" -f docker/docker-compose.yml)
+# Only used to stop the backend; the base file is enough for that in either mode.
+COMPOSE=(docker compose --project-directory "$ROOT" -f docker/docker-compose.yml)
 
 cleanup() {
   status=$?

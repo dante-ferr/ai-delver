@@ -2,18 +2,18 @@
 set -e
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )
 
-# Defaults (tuned for ~16GB host laptops)
+# Sizes left empty are filled in after argument parsing (see "Default sizes").
 BUILD_FLAG=""
 # Attached by default so Ctrl+C stops the container. Use --detach for background.
 DETACH_FLAG=""
-BATCH_SIZE="24"
-MEMORY_LIMIT="13G"
-SHM_SIZE="4g"
-SWAP_LIMIT="16G"
+BATCH_SIZE=""
+MEMORY_LIMIT=""
+SHM_SIZE=""
+SWAP_LIMIT=""
 # Default: long-lived training server. Override for one-shot jobs, e.g.
 # --train-args='train --levels "Ai Test #1" --cycles 1 --episodes-per-cycle 24 --agent ppo_delver'
 TRAIN_ARGS='serve --host 0.0.0.0 --port 8001'
-# GPU mode: auto (NVIDIA detected via lspci), cpu, or gpu. Env AI_GPU overrides.
+# GPU mode: auto (GPU if usable, else CPU), cpu, or gpu. Env AI_GPU overrides.
 GPU_MODE="${AI_GPU:-auto}"
 # Seconds to wait for GET /init in --detach mode (first run compiles Rust).
 HEALTH_TIMEOUT="${AI_HEALTH_TIMEOUT:-180}"
@@ -71,26 +71,54 @@ for arg in "$@"; do
   esac
 done
 
+# Default sizes, for whatever was not passed. Batch size comes from the trainer
+# config. Memory is a cap: the RAM free at launch minus 2 GB for the client and
+# desktop, kept within 4-16 GB; swap (total) adds a quarter on top, and shm is a
+# quarter of it (at most 4 GB).
+if [ -z "$BATCH_SIZE" ]; then
+  BATCH_SIZE="$(sed -nE 's/^env_batch_size *= *([0-9]+).*/\1/p' "${SCRIPT_DIR}/intelligence/config.toml")"
+  BATCH_SIZE="${BATCH_SIZE:-38}"
+fi
+if [ -z "$MEMORY_LIMIT" ]; then
+  mem=$(( $(awk '/^MemAvailable:/ { printf "%d", $2 / 1048576 }' /proc/meminfo) - 2 ))
+  if [ "$mem" -lt 4 ]; then mem=4; elif [ "$mem" -gt 16 ]; then mem=16; fi
+  MEMORY_LIMIT="${mem}G"
+fi
+# Derive from the final memory cap, so swap is never below a --memory override.
+if [[ "$MEMORY_LIMIT" =~ ^([0-9]+)[Gg]$ ]]; then
+  mem="${BASH_REMATCH[1]}"
+  shm=$(( mem / 4 ))
+  if [ "$shm" -gt 4 ]; then shm=4; elif [ "$shm" -lt 1 ]; then shm=1; fi
+  SWAP_LIMIT="${SWAP_LIMIT:-$(( mem + mem / 4 ))G}"
+  SHM_SIZE="${SHM_SIZE:-${shm}g}"
+else
+  SWAP_LIMIT="${SWAP_LIMIT:-$MEMORY_LIMIT}"
+  SHM_SIZE="${SHM_SIZE:-2g}"
+fi
+
 # TRAIN_ARGS is exported into the container (not written to .env — '#' would comment).
 # Compose evals it so quotes around spaced level names survive.
 export TRAIN_ARGS
 
-# GPU Detection: prefer a CUDA-capable base when available. CPU Rust images are
-# used otherwise; CUDA libtorch wiring can be refined later.
+# GPU detection. A card alone is not enough: the Docker override needs the
+# "nvidia" runtime.
 if [ "$GPU_MODE" = "auto" ]; then
-  if command -v lspci >/dev/null 2>&1 && lspci | grep -iq 'vga.*nvidia'; then
-    GPU_MODE="gpu"
-  else
-    GPU_MODE="cpu"
+  GPU_MODE="cpu"
+  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+    if [[ "$(docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null)" == *nvidia* ]]; then
+      GPU_MODE="gpu"
+    else
+      echo "⚠️  NVIDIA GPU found, but Docker has no nvidia runtime. Install the NVIDIA Container Toolkit to train on the GPU."
+    fi
   fi
 fi
 if [ "$GPU_MODE" = "gpu" ]; then
-  echo "✅ NVIDIA GPU detected. Using NVIDIA override (host GPU visible)."
+  echo "✅ Using the NVIDIA GPU."
   export BASE_IMAGE_VAR="rust:1.88-bookworm"
   export TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu126}"
   COMPOSE_FILES="-f docker/docker-compose.yml -f docker/docker-compose.nvidia.yml"
 else
-  echo "⚠️ No NVIDIA GPU detected. Starting in CPU-only mode."
+  echo "⚠️  Starting in CPU-only mode."
   export BASE_IMAGE_VAR="rust:1.88-bookworm"
   export TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}"
   COMPOSE_FILES="-f docker/docker-compose.yml"

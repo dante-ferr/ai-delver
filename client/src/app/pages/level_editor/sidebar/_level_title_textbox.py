@@ -1,5 +1,6 @@
 from loaders import level_loader
 from app.components import TitleTextbox
+from app.utils.lifetime import subscribe
 
 
 class LevelTitleTextbox(TitleTextbox):
@@ -7,7 +8,12 @@ class LevelTitleTextbox(TitleTextbox):
     def __init__(self, master):
         super().__init__(master, level_loader.level.name)
         self.set_dirty(level_loader.dirty)
-        level_loader.add_dirty_listener(self.set_dirty)
+        subscribe(
+            self,
+            level_loader.add_dirty_listener,
+            level_loader.remove_dirty_listener,
+            self.set_dirty,
+        )
 
     def _update_name(self, event=None):
         super()._update_name(event)

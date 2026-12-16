@@ -1,4 +1,5 @@
 from typing import TYPE_CHECKING
+from app.utils.lifetime import subscribe
 
 if TYPE_CHECKING:
     from .level_canvas import LevelCanvas
@@ -11,7 +12,13 @@ class CanvasOverlay:
 
         self.canvas = canvas
 
-        canvas_state_manager.add_callback("grid_lines", self._handle_grid_lines_toggle)
+        subscribe(
+            canvas,
+            canvas_state_manager.add_callback,
+            canvas_state_manager.remove_callback,
+            "grid_lines",
+            self._handle_grid_lines_toggle,
+        )
 
     def _handle_grid_lines_toggle(self, value: bool):
         """Handle the grid lines toggle."""

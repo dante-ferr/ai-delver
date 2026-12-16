@@ -29,6 +29,10 @@ class StateManager:
         if name in self.vars:
             callback(self.vars[name].get())
 
+    def remove_callback(self, name: str, callback: Callable[[Any], None]):
+        if callback in self._callbacks.get(name, []):
+            self._callbacks[name].remove(callback)
+
     def initialize(self):
         """
         Creates the actual CustomTkinter variables and triggers initial callbacks.

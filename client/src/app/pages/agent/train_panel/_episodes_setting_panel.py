@@ -4,6 +4,7 @@ from app.fonts import app_font
 from typing import Callable
 from state_managers import training_state_manager
 from src.config import config
+from app.utils.lifetime import subscribe
 
 
 class EpisodesSettingPanel(ctk.CTkFrame):
@@ -77,7 +78,12 @@ class EpisodesSettingPanel(ctk.CTkFrame):
 
         from loaders import agent_loader
 
-        agent_loader.add_prefs_listener(self._sync_early_stop_from_loader)
+        subscribe(
+            self,
+            agent_loader.add_prefs_listener,
+            agent_loader.remove_prefs_listener,
+            self._sync_early_stop_from_loader,
+        )
 
     def _set_training_cycles(self, value):
         training_state_manager.amount_of_cycles = value

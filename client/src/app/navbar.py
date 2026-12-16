@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 
 from app.theme import theme
+from app.utils.lifetime import subscribe
 
 
 class Navbar(ctk.CTkFrame):
@@ -95,13 +96,31 @@ class Navbar(ctk.CTkFrame):
         )
         self._status_label.pack(side="right")
 
-        level_loader.add_dirty_listener(lambda _dirty: self.refresh_document_title())
-        agent_loader.add_dirty_listener(lambda _dirty: self.refresh_document_title())
-        training_state_manager.add_callback(
-            "connected_to_server", lambda _value: self.refresh_status()
+        subscribe(
+            self,
+            level_loader.add_dirty_listener,
+            level_loader.remove_dirty_listener,
+            lambda _dirty: self.refresh_document_title(),
         )
-        training_state_manager.add_callback(
-            "training", lambda _value: self.refresh_status()
+        subscribe(
+            self,
+            agent_loader.add_dirty_listener,
+            agent_loader.remove_dirty_listener,
+            lambda _dirty: self.refresh_document_title(),
+        )
+        subscribe(
+            self,
+            training_state_manager.add_callback,
+            training_state_manager.remove_callback,
+            "connected_to_server",
+            lambda _value: self.refresh_status(),
+        )
+        subscribe(
+            self,
+            training_state_manager.add_callback,
+            training_state_manager.remove_callback,
+            "training",
+            lambda _value: self.refresh_status(),
         )
         self.refresh_status()
 

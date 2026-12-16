@@ -12,6 +12,7 @@ from pytiling import (
 )
 from src.utils import brush_bottom_left, brush_cells, brush_pivot
 from ..level_editor_manager import level_editor_manager
+from app.utils.lifetime import subscribe
 
 if TYPE_CHECKING:
     from .level_canvas import LevelCanvas
@@ -41,13 +42,35 @@ class CanvasPlacementGhost:
         self.canvas.bind("<B1-Motion>", self._on_motion, add="+")
         self.canvas.bind("<Leave>", self._on_leave, add="+")
 
-        canvas_state_manager.add_callback("brush_size", lambda _value: self.refresh())
+        subscribe(
+            self.canvas,
+            canvas_state_manager.add_callback,
+            canvas_state_manager.remove_callback,
+            "brush_size",
+            lambda _value: self.refresh(),
+        )
         selector = level_editor_manager.selector
-        selector.add_select_callback("tool", lambda _value: self.refresh())
-        selector.add_select_callback("layer", lambda _value: self.refresh())
+        subscribe(
+            self.canvas,
+            selector.add_select_callback,
+            selector.remove_select_callback,
+            "tool",
+            lambda _value: self.refresh(),
+        )
+        subscribe(
+            self.canvas,
+            selector.add_select_callback,
+            selector.remove_select_callback,
+            "layer",
+            lambda _value: self.refresh(),
+        )
         for layer in level_editor_manager.objects_manager.layers:
-            selector.add_select_callback(
-                f"{layer.name}.canvas_object", lambda _value: self.refresh()
+            subscribe(
+                self.canvas,
+                selector.add_select_callback,
+                selector.remove_select_callback,
+                f"{layer.name}.canvas_object",
+                lambda _value: self.refresh(),
             )
 
     def clear(self):

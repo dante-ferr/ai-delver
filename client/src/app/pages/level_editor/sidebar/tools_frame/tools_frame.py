@@ -5,6 +5,7 @@ from app.theme import theme
 from app.utils.selection import populate_selection_manager, SelectionManager
 from ...level_editor_manager import level_editor_manager
 from src.config import config
+from app.utils.lifetime import subscribe
 
 
 class ToolBox(ctk.CTkFrame):
@@ -87,7 +88,13 @@ class ToolsFrame(ctk.CTkFrame):
         def _sync_slider(value):
             size_slider.set(int(round(float(value))))
 
-        canvas_state_manager.add_callback("brush_size", _sync_slider)
+        subscribe(
+            self,
+            canvas_state_manager.add_callback,
+            canvas_state_manager.remove_callback,
+            "brush_size",
+            _sync_slider,
+        )
 
     def _create_tool_boxes(self):
         tool_size = 24

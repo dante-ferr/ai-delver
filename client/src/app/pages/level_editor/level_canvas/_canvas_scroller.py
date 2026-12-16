@@ -2,6 +2,7 @@ from loaders import level_loader
 from src.config import config
 import customtkinter as ctk
 from typing import TYPE_CHECKING, cast
+from app.utils.lifetime import subscribe
 
 if TYPE_CHECKING:
     from .level_canvas import LevelCanvas
@@ -27,7 +28,13 @@ class CanvasScroller:
     def _bind_scroll_events(self):
         from state_managers import canvas_state_manager
 
-        canvas_state_manager.add_callback("zoom", self._execute_zoom)
+        subscribe(
+            self.canvas,
+            canvas_state_manager.add_callback,
+            canvas_state_manager.remove_callback,
+            "zoom",
+            self._execute_zoom,
+        )
 
         self.canvas.bind("<ButtonPress-3>", self._start_scroll)
         self.canvas.bind("<B3-Motion>", self._on_scroll)

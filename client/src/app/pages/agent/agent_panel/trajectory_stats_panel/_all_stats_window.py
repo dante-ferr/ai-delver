@@ -3,6 +3,7 @@ from state_managers import trajectory_stats_state_manager, training_state_manage
 from src.app.components import MouseWheelScrollableFrame
 from app.fonts import app_font
 from ._stats_mini_graph import StatsMiniGraph
+from app.utils.lifetime import subscribe
 
 
 class AllStatsWindow(ctk.CTkToplevel):
@@ -111,8 +112,18 @@ class AllStatsWindow(ctk.CTkToplevel):
 
         self._on_metrics_update = self._handle_metrics_update
         self._on_stats_updated = self._handle_stats_updated
-        training_state_manager.register_nerd_stats_listener(self._on_metrics_update)
-        trajectory_stats_state_manager.add_on_stats_updated_callback(self._on_stats_updated)
+        subscribe(
+            self,
+            training_state_manager.register_nerd_stats_listener,
+            training_state_manager.unregister_nerd_stats_listener,
+            self._on_metrics_update,
+        )
+        subscribe(
+            self,
+            trajectory_stats_state_manager.add_on_stats_updated_callback,
+            trajectory_stats_state_manager.remove_on_stats_updated_callback,
+            self._on_stats_updated,
+        )
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 

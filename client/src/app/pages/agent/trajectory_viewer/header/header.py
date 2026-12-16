@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, cast
 
 from ..run_grid import RunGrid
 from ._hover_arrow_nav import HoverArrowNav
+from app.utils.lifetime import subscribe
 
 if TYPE_CHECKING:
     from ..trajectory_viewer import TrajectoryViewer
@@ -137,15 +138,26 @@ class TrajectoryHeader(ctk.CTkFrame):
 
         from state_managers import trajectory_stats_state_manager
 
-        trajectory_stats_state_manager.add_on_trajectory_added_callback(
-            self.refresh_from_metadata
+        subscribe(
+            self,
+            trajectory_stats_state_manager.add_on_trajectory_added_callback,
+            trajectory_stats_state_manager.remove_on_trajectory_added_callback,
+            self.refresh_from_metadata,
         )
-        trajectory_stats_state_manager.add_on_refresh_stats_callback(
-            self.refresh_from_metadata
+        subscribe(
+            self,
+            trajectory_stats_state_manager.add_on_refresh_stats_callback,
+            trajectory_stats_state_manager.remove_on_refresh_stats_callback,
+            self.refresh_from_metadata,
         )
 
         self.refresh_from_metadata()
-        agent_loader.add_prefs_listener(self._sync_live_from_loader)
+        subscribe(
+            self,
+            agent_loader.add_prefs_listener,
+            agent_loader.remove_prefs_listener,
+            self._sync_live_from_loader,
+        )
 
     def _sync_live_from_loader(self):
         enabled = bool(agent_loader.live)

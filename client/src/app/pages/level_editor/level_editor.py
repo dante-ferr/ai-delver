@@ -2,6 +2,7 @@ import customtkinter as ctk
 from .sidebar import Sidebar
 from .level_canvas import LevelCanvas
 from .. import Page
+from app.utils.lifetime import bind_while_alive
 
 
 class LevelEditor(Page):
@@ -81,10 +82,10 @@ class LevelEditor(Page):
 
     def _bind_tool_shortcuts(self):
         root = self.winfo_toplevel()
-        root.bind("<KeyPress-d>", self._select_pencil_tool, add="+")
-        root.bind("<KeyPress-D>", self._select_pencil_tool, add="+")
-        root.bind("<KeyPress-e>", self._select_eraser_tool, add="+")
-        root.bind("<KeyPress-E>", self._select_eraser_tool, add="+")
+        bind_while_alive(self, root, "<KeyPress-d>", self._select_pencil_tool)
+        bind_while_alive(self, root, "<KeyPress-D>", self._select_pencil_tool)
+        bind_while_alive(self, root, "<KeyPress-e>", self._select_eraser_tool)
+        bind_while_alive(self, root, "<KeyPress-E>", self._select_eraser_tool)
 
     def _select_pencil_tool(self, _event):
         if not self._tool_shortcuts_active():

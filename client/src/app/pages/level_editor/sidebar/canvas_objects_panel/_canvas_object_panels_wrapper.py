@@ -2,6 +2,7 @@ import customtkinter as ctk
 from .canvas_objects_panel import CanvasObjectsPanel
 from typing import cast
 from ...level_editor_manager import level_editor_manager
+from app.utils.lifetime import subscribe
 
 
 class CanvasObjectPanelsWrapper(ctk.CTkFrame):
@@ -16,8 +17,12 @@ class CanvasObjectPanelsWrapper(ctk.CTkFrame):
         current_layer = level_editor_manager.selector.get_selection("layer")
         self._set_current_canvas_objects_panel_by_layer_name(current_layer)
 
-        level_editor_manager.selector.add_select_callback(
-            "layer", self._on_layer_select
+        subscribe(
+            self,
+            level_editor_manager.selector.add_select_callback,
+            level_editor_manager.selector.remove_select_callback,
+            "layer",
+            self._on_layer_select,
         )
 
     def _create_canvas_objects_panels(self):

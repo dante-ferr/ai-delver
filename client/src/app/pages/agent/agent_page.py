@@ -7,6 +7,7 @@ from state_managers import training_state_manager
 from app.components import LoadingLogsPanel
 from app.fonts import app_font
 import customtkinter as ctk
+from app.utils.lifetime import subscribe
 
 
 class AgentPage(Page):
@@ -80,8 +81,12 @@ class AgentPage(Page):
         self.trajectory_viewer = TrajectoryViewer(self.trajectory_col)
         self.trajectory_viewer.pack(padx=0, pady=0, fill="both", expand=True)
 
-        training_state_manager.add_callback(
-            "connected_to_server", self._on_connected_to_server_status_change
+        subscribe(
+            self,
+            training_state_manager.add_callback,
+            training_state_manager.remove_callback,
+            "connected_to_server",
+            self._on_connected_to_server_status_change,
         )
         self._on_connected_to_server_status_change(
             training_state_manager.get_value("connected_to_server")

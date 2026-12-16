@@ -24,15 +24,23 @@ class TrajectoryStatsStateManager(StateManager):
     def add_on_refresh_stats_callback(self, callback: Callable[[], None]):
         self.on_refresh_stats_callbacks.append(callback)
 
+    def remove_on_refresh_stats_callback(self, callback: Callable[[], None]):
+        if callback in self.on_refresh_stats_callbacks:
+            self.on_refresh_stats_callbacks.remove(callback)
+
     def refresh_stats(self):
-        for callback in self.on_refresh_stats_callbacks:
+        for callback in list(self.on_refresh_stats_callbacks):
             callback()
 
     def add_on_trajectory_added_callback(self, callback: Callable[[], None]):
         self.on_trajectory_added_callbacks.append(callback)
 
+    def remove_on_trajectory_added_callback(self, callback: Callable[[], None]):
+        if callback in self.on_trajectory_added_callbacks:
+            self.on_trajectory_added_callbacks.remove(callback)
+
     def notify_trajectory_added(self):
-        for callback in self.on_trajectory_added_callbacks:
+        for callback in list(self.on_trajectory_added_callbacks):
             callback()
 
     def add_on_stats_updated_callback(self, callback: Callable[[], None]):

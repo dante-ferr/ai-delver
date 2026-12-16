@@ -7,6 +7,7 @@ from app.components.overlay.file_loader_overlay.file_loader_overlay_spawner impo
 )
 from state_managers import training_state_manager
 from src.config import config
+from app.utils.lifetime import subscribe
 
 
 class _AgentLoaderOverlay(FileLoaderOverlay):
@@ -99,7 +100,12 @@ class AgentAutosaveCheckbox(ctk.CTkCheckBox):
             **kwargs,
         )
         training_state_manager.add_disable_on_train_element(self)
-        agent_loader.add_prefs_listener(self._sync_from_loader)
+        subscribe(
+            self,
+            agent_loader.add_prefs_listener,
+            agent_loader.remove_prefs_listener,
+            self._sync_from_loader,
+        )
 
     def _sync_from_loader(self):
         from loaders import agent_loader

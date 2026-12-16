@@ -167,10 +167,7 @@ class TrainButtonsContainer(ctk.CTkFrame):
             )
             return
 
-        thread = threading.Thread(
-            target=self._run_subprocess_train, daemon=True
-        )
-        thread.start()
+        self._launch_train()
 
     def _start_play_thread(self):
         """
@@ -184,10 +181,7 @@ class TrainButtonsContainer(ctk.CTkFrame):
             MessageOverlay("No training levels selected.", subject="Error")
             return
 
-        thread = threading.Thread(
-            target=self._run_subprocess_play, daemon=True
-        )
-        thread.start()
+        self._launch_play()
 
     def _open_quick_play_overlay(self):
         FileLoaderOverlaySpawner(
@@ -202,17 +196,18 @@ class TrainButtonsContainer(ctk.CTkFrame):
         if verify_level_issues():
             return
 
+        training_state_manager.set_value("sending_training_request", True)
         thread = threading.Thread(
-            target=self._run_quick_play, args=(level_name,), daemon=True
+            target=self._run_quick_play,
+            args=(level_name, self.winfo_toplevel()),
+            daemon=True,
         )
         thread.start()
 
-    def _run_quick_play(self, level_name: str):
+    def _run_quick_play(self, level_name: str, root):
         from app_manager import app_manager
         import base64
         from agent.agent import Agent
-
-        training_state_manager.set_value("sending_training_request", True)
 
         async def _async_quick_play():
             agent_name = agent_loader.storage_key
@@ -275,28 +270,58 @@ class TrainButtonsContainer(ctk.CTkFrame):
             if trajectory is None:
                 raise RuntimeError("No trajectory received from server.")
 
-            self.after(0, lambda: app_manager.start_replay(trajectory))
+            def finish():
+                training_state_manager.reset_states()
+                app_manager.start_replay(trajectory)
         except Exception as e:
             print(f"[Quick Play Error] {e}")
-            self.after(
-                0,
-                lambda err=e: MessageOverlay(
-                    f"Quick Play failed: {err}", subject="Error"
-                ),
-            )
-        finally:
-            training_state_manager.reset_states()
+
+            def finish(err=e):
+                training_state_manager.reset_states()
+                MessageOverlay(f"Quick Play failed: {err}", subject="Error")
+
+        root.after(0, finish)
 
     def _start_interrupt_thread(self):
         """
         Starts the interrupt request/signal in a new thread to avoid blocking the GUI.
         """
+        training_state_manager.set_value("sending_interrupt_training_request", True)
         thread = threading.Thread(
             target=self._interrupt_training, daemon=True
         )
         thread.start()
 
-    def _run_subprocess_play(self):
+    def _follow_process(self, process, start_time, on_event, on_exit):
+        """
+        Reads a CLI subprocess on a background thread. The thread touches no
+        widgets: it queues each event, in order, for the Tk loop to handle.
+        """
+        root = self.winfo_toplevel()
+
+        def finish(stderr_out: str):
+            if training_state_manager.train_process not in (process, None):
+                return  # A newer run has started since this one ended.
+            training_state_manager.train_process = None
+            on_exit(process, stderr_out)
+
+        def read():
+            for line in iter(process.stdout.readline, ""):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    print(f"[CLI Output] {line}")
+                    continue
+                root.after(0, on_event, data, start_time)
+            process.wait()
+            root.after(0, finish, process.stderr.read())
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def _launch_play(self):
         training_state_manager.play_session = True
         training_state_manager.set_value("sending_training_request", True)
 
@@ -332,84 +357,78 @@ class TrainButtonsContainer(ctk.CTkFrame):
             MessageOverlay(f"Failed to start play subprocess: {e}", subject="Error")
             return
 
-        start_time = time.time()
+        self._follow_process(
+            self.train_process,
+            time.time(),
+            self._on_play_event,
+            self._on_play_exit,
+        )
 
-        for line in iter(self.train_process.stdout.readline, ""):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                print(f"[CLI Output] {line}")
-                continue
-
-            event = data.get("event")
-            if event == "info":
-                print(f"[CLI Info] {data.get('message')}")
-                continue
-            elif event == "error":
-                msg = data.get("message", "An unknown error occurred.")
-                print(f"[CLI Error] {msg}")
-                training_state_manager.remove_review_process_log()
-                training_state_manager.reset_states()
-                MessageOverlay(msg, subject="Error")
-                continue
-            elif event == "init_started" or event == "request_sent" or event == "interrupt_started":
-                if event == "interrupt_started":
-                    training_state_manager.set_value("sending_interrupt_training_request", True)
-                else:
-                    training_state_manager.set_value("sending_training_request", True)
-            elif event == "session_created":
-                training_state_manager.set_value("sending_training_request", False)
-                training_state_manager.set_value("training", True)
-                gui_training_client.session_id = data.get("session_id")
-            elif event == "progress":
-                cycle = data.get("cycle", 0)
-                level_episode_count = data.get("level_episode_count", 0)
-                training_state_manager.set_value("level_episode_count", level_episode_count)
-                training_state_manager.update_training_process_log(cycle)
-                # Review showcases are not persisted; only refresh the list for saved ones.
-                if data.get("persisted", True) and not data.get("is_review", False):
-                    trajectory_stats_state_manager.notify_trajectory_added()
-                    agent_loader.mark_dirty()
-            elif event == "showcase":
-                if data.get("persisted", True) and not data.get("is_review", False):
-                    trajectory_stats_state_manager.notify_trajectory_added()
-                    agent_loader.mark_dirty()
-            elif event == "level_transition":
-                levels_trained = data.get("levels_trained", 0)
-                training_state_manager.set_value("levels_trained", levels_trained)
-            elif event == "completed":
-                duration = time.time() - start_time
-                minutes, seconds = divmod(duration, 60)
-                time_str = f"{int(minutes)}m {int(seconds)}s" if minutes > 0 else f"{seconds:.2f}s"
-                # Fill the play progress bar to completion before tearing it down.
-                training_state_manager.update_training_process_log(
-                    len(training_state_manager.training_levels)
-                )
-                training_state_manager.reset_states()
-                trajectory_stats_state_manager.refresh_stats()
+    def _on_play_event(self, data: dict, start_time: float):
+        event = data.get("event")
+        if event == "info":
+            print(f"[CLI Info] {data.get('message')}")
+            return
+        elif event == "error":
+            msg = data.get("message", "An unknown error occurred.")
+            print(f"[CLI Error] {msg}")
+            training_state_manager.remove_review_process_log()
+            training_state_manager.reset_states()
+            MessageOverlay(msg, subject="Error")
+            return
+        elif event == "init_started" or event == "request_sent" or event == "interrupt_started":
+            if event == "interrupt_started":
+                training_state_manager.set_value("sending_interrupt_training_request", True)
+            else:
+                training_state_manager.set_value("sending_training_request", True)
+        elif event == "session_created":
+            training_state_manager.set_value("sending_training_request", False)
+            training_state_manager.set_value("training", True)
+            gui_training_client.session_id = data.get("session_id")
+        elif event == "progress":
+            cycle = data.get("cycle", 0)
+            level_episode_count = data.get("level_episode_count", 0)
+            training_state_manager.set_value("level_episode_count", level_episode_count)
+            training_state_manager.update_training_process_log(cycle)
+            # Review showcases are not persisted; only refresh the list for saved ones.
+            if data.get("persisted", True) and not data.get("is_review", False):
+                trajectory_stats_state_manager.notify_trajectory_added()
                 agent_loader.mark_dirty()
-                MessageOverlay(f"Play session completed in {time_str}.", subject="Success")
-            elif event == "interrupted":
-                training_state_manager.reset_states()
-                trajectory_stats_state_manager.refresh_stats()
+        elif event == "showcase":
+            if data.get("persisted", True) and not data.get("is_review", False):
+                trajectory_stats_state_manager.notify_trajectory_added()
                 agent_loader.mark_dirty()
-                MessageOverlay("Play session interrupted.", subject="Success")
+        elif event == "level_transition":
+            levels_trained = data.get("levels_trained", 0)
+            training_state_manager.set_value("levels_trained", levels_trained)
+        elif event == "completed":
+            duration = time.time() - start_time
+            minutes, seconds = divmod(duration, 60)
+            time_str = f"{int(minutes)}m {int(seconds)}s" if minutes > 0 else f"{seconds:.2f}s"
+            # Fill the play progress bar to completion before tearing it down.
+            training_state_manager.update_training_process_log(
+                len(training_state_manager.training_levels)
+            )
+            training_state_manager.reset_states()
+            trajectory_stats_state_manager.refresh_stats()
+            agent_loader.mark_dirty()
+            MessageOverlay(f"Play session completed in {time_str}.", subject="Success")
+        elif event == "interrupted":
+            training_state_manager.reset_states()
+            trajectory_stats_state_manager.refresh_stats()
+            agent_loader.mark_dirty()
+            MessageOverlay("Play session interrupted.", subject="Success")
 
-        self.train_process.wait()
-        if training_state_manager.train_process is self.train_process:
-            training_state_manager.train_process = None
-
+    def _on_play_exit(self, process: subprocess.Popen, stderr_out: str):
+        """Handles a process that ended without saying so (e.g. a crash)."""
         if training_state_manager.get_value("training") or training_state_manager.get_value("sending_training_request"):
-            stderr_out = self.train_process.stderr.read().strip()
+            stderr_out = stderr_out.strip()
             err_msg = f"\nStderr: {stderr_out}" if stderr_out else ""
             training_state_manager.reset_states()
-            print(f"[GUI Error] Play process exited with code {self.train_process.returncode}.{err_msg}")
-            MessageOverlay(f"Play process exited with code {self.train_process.returncode}.{err_msg}", subject="Error")
+            print(f"[GUI Error] Play process exited with code {process.returncode}.{err_msg}")
+            MessageOverlay(f"Play process exited with code {process.returncode}.{err_msg}", subject="Error")
 
-    def _run_subprocess_train(self):
+    def _launch_train(self):
         # Clear state/set sending
         training_state_manager.play_session = False
         training_state_manager.set_value("sending_training_request", True)
@@ -455,114 +474,103 @@ class TrainButtonsContainer(ctk.CTkFrame):
             MessageOverlay(f"Failed to start training subprocess: {e}", subject="Error")
             return
 
-        start_time = time.time()
+        self._follow_process(
+            self.train_process,
+            time.time(),
+            self._on_train_event,
+            self._on_train_exit,
+        )
 
-        # Read stdout line by line
-        for line in iter(self.train_process.stdout.readline, ""):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                # If it's not JSON, print it to standard stdout
-                print(f"[CLI Output] {line}")
-                continue
-
-            event = data.get("event")
-            if event == "info":
-                print(f"[CLI Info] {data.get('message')}")
-                continue
-            elif event == "error":
-                msg = data.get("message", "An unknown error occurred.")
-                print(f"[CLI Error] {msg}")
+    def _on_train_event(self, data: dict, start_time: float):
+        event = data.get("event")
+        if event == "info":
+            print(f"[CLI Info] {data.get('message')}")
+            return
+        elif event == "error":
+            msg = data.get("message", "An unknown error occurred.")
+            print(f"[CLI Error] {msg}")
+            training_state_manager.remove_review_process_log()
+            training_state_manager.reset_states()
+            MessageOverlay(msg, subject="Error")
+            return
+        elif event == "init_started" or event == "request_sent" or event == "interrupt_started":
+            if event == "interrupt_started":
+                training_state_manager.set_value("sending_interrupt_training_request", True)
+            else:
+                training_state_manager.set_value("sending_training_request", True)
+        elif event == "session_created":
+            training_state_manager.set_value("sending_training_request", False)
+            training_state_manager.set_value("training", True)
+            gui_training_client.session_id = data.get("session_id")
+        elif event == "training_phase":
+            phase = data.get("phase")
+            expected = int(data.get("expected_progress_steps") or 0)
+            progress_base = int(data.get("progress_base") or 0)
+            print(f"[CLI Info] Training phase: {phase}")
+            if phase == "focus":
+                # Review bar is only for the review phase; hide it when focus resumes
+                # or when the chain continues after a review commit.
                 training_state_manager.remove_review_process_log()
-                training_state_manager.reset_states()
-                MessageOverlay(msg, subject="Error")
-                continue
-            elif event == "init_started" or event == "request_sent" or event == "interrupt_started":
-                if event == "interrupt_started":
-                    training_state_manager.set_value("sending_interrupt_training_request", True)
-                else:
-                    training_state_manager.set_value("sending_training_request", True)
-            elif event == "session_created":
-                training_state_manager.set_value("sending_training_request", False)
-                training_state_manager.set_value("training", True)
-                gui_training_client.session_id = data.get("session_id")
-            elif event == "training_phase":
-                phase = data.get("phase")
-                expected = int(data.get("expected_progress_steps") or 0)
-                progress_base = int(data.get("progress_base") or 0)
-                print(f"[CLI Info] Training phase: {phase}")
-                if phase == "focus":
-                    # Review bar is only for the review phase; hide it when focus resumes
-                    # or when the chain continues after a review commit.
-                    training_state_manager.remove_review_process_log()
-                if expected > 0:
-                    if phase == "review":
-                        training_state_manager.show_review_process_log(expected)
-                    elif phase == "focus":
-                        training_state_manager.set_training_process_log_total(
-                            expected, progress_base=progress_base
-                        )
-            elif event == "review_plan":
-                print(f"[CLI Info] {data.get('message')}")
-            elif event == "progress":
-                cycle = data.get("cycle", 0)
-                level_episode_count = data.get("level_episode_count", 0)
-                training_state_manager.set_value("level_episode_count", level_episode_count)
-                phase = data.get("training_phase") or (
-                    "review" if data.get("is_review") else "focus"
-                )
+            if expected > 0:
                 if phase == "review":
-                    training_state_manager.update_review_process_log(cycle)
-                else:
-                    training_state_manager.update_training_process_log(cycle)
-                # Review showcases are not persisted; only refresh the list for saved ones.
-                if data.get("persisted", True) and not data.get("is_review", False):
-                    trajectory_stats_state_manager.notify_trajectory_added()
-                    agent_loader.mark_dirty()
-            elif event == "level_transition":
-                levels_trained = data.get("levels_trained", 0)
-                training_state_manager.set_value("levels_trained", levels_trained)
-            elif event == "metrics":
-                step = data.get("step")
-                loss = data.get("loss")
-                average_return = data.get("average_return")
-                episodes = data.get("episodes")
-                training_state_manager.update_nerd_metrics(step, loss, average_return, episodes)
-            elif event == "completed":
-                duration = time.time() - start_time
-                minutes, seconds = divmod(duration, 60)
-                time_str = f"{int(minutes)}m {int(seconds)}s" if minutes > 0 else f"{seconds:.2f}s"
-                # Drop review bar before reset in case the session ended on a review phase.
-                training_state_manager.remove_review_process_log()
-                training_state_manager.reset_states()
+                    training_state_manager.show_review_process_log(expected)
+                elif phase == "focus":
+                    training_state_manager.set_training_process_log_total(
+                        expected, progress_base=progress_base
+                    )
+        elif event == "review_plan":
+            print(f"[CLI Info] {data.get('message')}")
+        elif event == "progress":
+            cycle = data.get("cycle", 0)
+            level_episode_count = data.get("level_episode_count", 0)
+            training_state_manager.set_value("level_episode_count", level_episode_count)
+            phase = data.get("training_phase") or (
+                "review" if data.get("is_review") else "focus"
+            )
+            if phase == "review":
+                training_state_manager.update_review_process_log(cycle)
+            else:
+                training_state_manager.update_training_process_log(cycle)
+            # Review showcases are not persisted; only refresh the list for saved ones.
+            if data.get("persisted", True) and not data.get("is_review", False):
+                trajectory_stats_state_manager.notify_trajectory_added()
                 agent_loader.mark_dirty()
-                trajectory_stats_state_manager.refresh_stats()
-                MessageOverlay(f"Training session completed in {time_str}.", subject="Success")
-            elif event == "interrupted":
-                training_state_manager.remove_review_process_log()
-                training_state_manager.reset_states()
-                agent_loader.mark_dirty()
-                trajectory_stats_state_manager.refresh_stats()
-                MessageOverlay("Training session interrupted.", subject="Success")
+        elif event == "level_transition":
+            levels_trained = data.get("levels_trained", 0)
+            training_state_manager.set_value("levels_trained", levels_trained)
+        elif event == "metrics":
+            step = data.get("step")
+            loss = data.get("loss")
+            average_return = data.get("average_return")
+            episodes = data.get("episodes")
+            training_state_manager.update_nerd_metrics(step, loss, average_return, episodes)
+        elif event == "completed":
+            duration = time.time() - start_time
+            minutes, seconds = divmod(duration, 60)
+            time_str = f"{int(minutes)}m {int(seconds)}s" if minutes > 0 else f"{seconds:.2f}s"
+            # Drop review bar before reset in case the session ended on a review phase.
+            training_state_manager.remove_review_process_log()
+            training_state_manager.reset_states()
+            agent_loader.mark_dirty()
+            trajectory_stats_state_manager.refresh_stats()
+            MessageOverlay(f"Training session completed in {time_str}.", subject="Success")
+        elif event == "interrupted":
+            training_state_manager.remove_review_process_log()
+            training_state_manager.reset_states()
+            agent_loader.mark_dirty()
+            trajectory_stats_state_manager.refresh_stats()
+            MessageOverlay("Training session interrupted.", subject="Success")
 
-        # Wait for process to exit
-        self.train_process.wait()
-        if training_state_manager.train_process is self.train_process:
-            training_state_manager.train_process = None
-
-        # In case it exited without sending completed/interrupted events (e.g. crash)
+    def _on_train_exit(self, process: subprocess.Popen, stderr_out: str):
+        """Handles a process that ended without saying so (e.g. a crash)."""
         if training_state_manager.get_value("training") or training_state_manager.get_value("sending_training_request"):
-            stderr_out = self.train_process.stderr.read().strip()
+            stderr_out = stderr_out.strip()
             err_msg = f"\nStderr: {stderr_out}" if stderr_out else ""
             training_state_manager.reset_states()
-            print(f"[GUI Error] Training process exited with code {self.train_process.returncode}.{err_msg}")
-            MessageOverlay(f"Training process exited with code {self.train_process.returncode}.{err_msg}", subject="Error")
+            print(f"[GUI Error] Training process exited with code {process.returncode}.{err_msg}")
+            MessageOverlay(f"Training process exited with code {process.returncode}.{err_msg}", subject="Error")
 
     def _interrupt_training(self):
-        training_state_manager.set_value("sending_interrupt_training_request", True)
         if self.train_process and self.train_process.poll() is None:
             try:
                 self.train_process.send_signal(signal.SIGINT)

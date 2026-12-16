@@ -9,7 +9,7 @@ class LevelSelector:
     def set_selection(self, selection_name: str, selection_value: Any):
         self._selections[selection_name] = selection_value
 
-        for callback in self._selection_callbacks.get(selection_name, []):
+        for callback in list(self._selection_callbacks.get(selection_name, [])):
             callback(selection_value)
 
     def get_selection(self, selection_name: str) -> Any:
@@ -22,3 +22,8 @@ class LevelSelector:
     def add_select_callback(self, selection_name: str, callback: Callable[[Any], None]):
         """Append a callback for ``selection_name`` without removing existing ones."""
         self._selection_callbacks.setdefault(selection_name, []).append(callback)
+
+    def remove_select_callback(self, selection_name: str, callback: Callable[[Any], None]):
+        callbacks = self._selection_callbacks.get(selection_name, [])
+        if callback in callbacks:
+            callbacks.remove(callback)

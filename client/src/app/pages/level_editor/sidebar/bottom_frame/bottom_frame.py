@@ -5,6 +5,7 @@ from .level_file_container import LevelFileContainer
 from app.components import StandardButton
 from app.fonts import app_font
 from src.config import config
+from app.utils.lifetime import subscribe
 
 class BottomFrame(ctk.CTkFrame):
     GRID_CELL_SPACEMENT = {
@@ -45,7 +46,13 @@ class BottomFrame(ctk.CTkFrame):
         def _callback(value):
             zoom_slider.set(value)
 
-        canvas_state_manager.add_callback("zoom", _callback)
+        subscribe(
+            self,
+            canvas_state_manager.add_callback,
+            canvas_state_manager.remove_callback,
+            "zoom",
+            _callback,
+        )
 
         canvas_state_manager.set_value("grid_lines", True)
         grid_toggle = ctk.CTkCheckBox(

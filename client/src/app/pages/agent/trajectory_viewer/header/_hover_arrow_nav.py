@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from app.utils.lifetime import bind_while_alive
+
 if TYPE_CHECKING:
     from .header import TrajectoryHeader
 
@@ -15,14 +17,14 @@ class HoverArrowNav:
     def install(self):
         try:
             top = self.header.winfo_toplevel()
-            top.bind("<KeyPress-Left>", self.on_arrow_left, add="+")
-            top.bind("<KeyPress-Right>", self.on_arrow_right, add="+")
-            top.bind("<Shift-KeyPress-Left>", self.on_shift_arrow_left, add="+")
-            top.bind("<Shift-KeyPress-Right>", self.on_shift_arrow_right, add="+")
-            top.bind("<Shift-Left>", self.on_shift_arrow_left, add="+")
-            top.bind("<Shift-Right>", self.on_shift_arrow_right, add="+")
-            top.bind("<KeyPress-Up>", self.on_arrow_up, add="+")
-            top.bind("<KeyPress-Down>", self.on_arrow_down, add="+")
+            bind_while_alive(self.header, top, "<KeyPress-Left>", self.on_arrow_left)
+            bind_while_alive(self.header, top, "<KeyPress-Right>", self.on_arrow_right)
+            bind_while_alive(self.header, top, "<Shift-KeyPress-Left>", self.on_shift_arrow_left)
+            bind_while_alive(self.header, top, "<Shift-KeyPress-Right>", self.on_shift_arrow_right)
+            bind_while_alive(self.header, top, "<Shift-Left>", self.on_shift_arrow_left)
+            bind_while_alive(self.header, top, "<Shift-Right>", self.on_shift_arrow_right)
+            bind_while_alive(self.header, top, "<KeyPress-Up>", self.on_arrow_up)
+            bind_while_alive(self.header, top, "<KeyPress-Down>", self.on_arrow_down)
         except Exception:
             pass
         self.bind_nav_hover(self.header.run_grid.canvas_frame)

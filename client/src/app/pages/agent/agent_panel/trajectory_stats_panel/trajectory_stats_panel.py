@@ -13,6 +13,7 @@ from src.config import config
 from bootstrap import PROJECT_ROOT
 
 from ._all_stats_window import AllStatsWindow
+from app.utils.lifetime import subscribe
 
 
 class TrajectoryStatsPanel(ctk.CTkFrame):
@@ -59,11 +60,17 @@ class TrajectoryStatsPanel(ctk.CTkFrame):
         self.level_archive_button.pack(fill="x", pady=(4, 0))
 
         # Register callbacks to refresh stats automatically
-        trajectory_stats_state_manager.add_on_refresh_stats_callback(
-            self._start_stats_job
+        subscribe(
+            self,
+            trajectory_stats_state_manager.add_on_refresh_stats_callback,
+            trajectory_stats_state_manager.remove_on_refresh_stats_callback,
+            self._start_stats_job,
         )
-        trajectory_stats_state_manager.add_on_trajectory_added_callback(
-            self._start_stats_job
+        subscribe(
+            self,
+            trajectory_stats_state_manager.add_on_trajectory_added_callback,
+            trajectory_stats_state_manager.remove_on_trajectory_added_callback,
+            self._start_stats_job,
         )
 
         # Deferred so the worker thread never runs while the main thread is
@@ -174,6 +181,11 @@ class TrajectoryStatsPanel(ctk.CTkFrame):
         This function is executed by the main thread via `self.after()`.
         It's the only place where we safely modify the UI.
         """
+        if not self.winfo_exists():
+            # The stats job outlived the page it was started for.
+            trajectory_stats_state_manager.getting_stats = False
+            return
+
         try:
             # Clear previous stats
             for widget in self.stats_container.winfo_children():
